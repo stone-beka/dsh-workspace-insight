@@ -28,6 +28,11 @@
 
 **完整变更**：见 [CHANGELOG](https://github.com/stone-beka/dsh-workspace-insight/blob/main/CHANGELOG.md) ｜ [v0.2.1…v0.2.2 对比](https://github.com/stone-beka/dsh-workspace-insight/compare/v0.2.1...v0.2.2)
 
+### 宣传片
+
+附件里的 `promo.mp4`（36 秒）和两张封面是** 0.2.1 那一版剪辑**——画面里的界面是 Canvas 重绘的示意界面，没有录屏，数据也是编的。
+0.2.2 主要是修 bug 和界面细化，没有重剪；要看新版界面请直接装插件。
+
 ### 安装 / 升级
 
 ```sh
