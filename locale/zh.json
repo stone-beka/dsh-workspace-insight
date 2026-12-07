@@ -35,6 +35,14 @@
   "activeWorkspaces": "近 7 天活跃",
   "sleeping": "沉睡中",
   "archivedSessions": "已归档会话",
+  "subagents": "子代理",
+  "showSubagents": "展开子代理",
+  "hideSubagents": "收起子代理",
+  "subagentHint": "这个对话是主对话派发的子代理，折叠在发起它的对话下面",
+  "openFailed": "这个对话已经找不到了（可能被删除或已归档），已刷新列表",
+  "defaultView": "默认视图",
+  "defaultViewSaved": "已记住默认视图",
+  "defaultViewHint": "打开「工作区洞察」时先显示哪个视图",
   "generatedAt": "统计时间",
   "cachedHint": "数据每 60 秒最多重算一次"
 }

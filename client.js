@@ -18,6 +18,7 @@ window.__ModuleLoader__.load({
 
     const DATA_PATH = '/workspace-insight/data'
     const ACTIVITY_PATH = '/workspace-insight/activity'
+    const PREFS_PATH = '/workspace-insight/prefs'
     const HEADERS = { accept: 'application/json', 'x-workspace-insight': '1' }
     const DAY = 86_400_000
 
@@ -116,6 +117,21 @@ window.__ModuleLoader__.load({
       weekdayFri: '五',
       weekdaySat: '六',
       weekdaySun: '日',
+      subagents: '子代理',
+      showSubagents: '展开子代理',
+      hideSubagents: '收起子代理',
+      subagentHint: '这个对话是主对话派发的子代理，折叠在发起它的对话下面',
+      openFailed: '这个对话已经找不到了（可能被删除或已归档），已刷新列表',
+      defaultView: '默认视图',
+      defaultViewSaved: '已记住默认视图',
+      defaultViewHint: '打开「工作区洞察」时先显示哪个视图',
+      details: '项目详情',
+      projectPath: '项目地址',
+      workTime: '耗时',
+      copy: '复制',
+      copied: '已复制',
+      close: '关闭',
+      yes: '是',
     }
     const EN = {
       nav: 'Workspace insight',
@@ -212,6 +228,21 @@ window.__ModuleLoader__.load({
       weekdayFri: 'F',
       weekdaySat: 'S',
       weekdaySun: 'S',
+      subagents: 'Subagents',
+      showSubagents: 'Show subagents',
+      hideSubagents: 'Hide subagents',
+      subagentHint: 'Dispatched by the parent conversation; folded under it',
+      openFailed: 'That conversation no longer exists (deleted or archived); the list has been refreshed',
+      defaultView: 'Default view',
+      defaultViewSaved: 'Default view saved',
+      defaultViewHint: 'Which view Workspace insight opens on',
+      details: 'Project details',
+      projectPath: 'Project path',
+      workTime: 'Work time',
+      copy: 'Copy',
+      copied: 'Copied',
+      close: 'Close',
+      yes: 'Yes',
     }
 
     const COLOR = {
@@ -298,6 +329,83 @@ window.__ModuleLoader__.load({
       return rest ? hours + ' 小时 ' + rest + ' 分' : hours + ' 小时'
     }
 
+    /**
+     * 会话谱系：主对话派发的子代理紧跟在其后、depth 1，和 DSH 自己的会话列表同一套规则。
+     * 父不在本批数据里时孩子降级成根（绝不丢行），成环时按根输出。
+     * isOpen(parentId) 决定孩子是否可见；不传则全部展开。
+     */
+    function lineageRows(items, isOpen) {
+      const byId = new Map()
+      for (const item of items) byId.set(item.id, item)
+      const children = new Map()
+      const roots = []
+      for (const item of items) {
+        const parentId = item.parentId
+        if (parentId && parentId !== item.id && byId.has(parentId)) {
+          const list = children.get(parentId)
+          if (list) list.push(item)
+          else children.set(parentId, [item])
+        } else roots.push(item)
+      }
+      const out = []
+      const seen = new Set()
+      const walk = (item, depth, visible) => {
+        if (seen.has(item.id)) return
+        seen.add(item.id)
+        out.push({ item, depth, visible })
+        const kids = children.get(item.id)
+        if (!kids) return
+        const open = visible && (isOpen ? isOpen(item.id) === true : true)
+        for (const kid of kids) walk(kid, depth + 1, open)
+      }
+      for (const root of roots) walk(root, 0, true)
+      for (const item of items) if (!seen.has(item.id)) walk(item, 0, true)
+      return out
+    }
+
+    /** 只统计在本次数据里能找到父会话的子代理。 */
+    function childCounts(items) {
+      const present = new Set(items.map((item) => item.id))
+      const counts = new Map()
+      for (const item of items) {
+        if (!item.parentId || item.parentId === item.id || !present.has(item.parentId)) continue
+        counts.set(item.parentId, (counts.get(item.parentId) || 0) + 1)
+      }
+      return counts
+    }
+
+    /** 一组会话里的顶层对话数（子代理不算一次对话）。 */
+    function rootCount(items) {
+      const ids = new Set(items.map((item) => item.id))
+      let n = 0
+      for (const item of items) if (!item.parentId || !ids.has(item.parentId)) n += 1
+      return n
+    }
+
+    /**
+     * 会话 → 它属于哪个「用户开的对话」。子代理会话在统计上不单独算一次对话，
+     * 按天 / 按月计数时要顺着 parentId 找到最顶层的那个会话。
+     */
+    function rootResolver(sessions) {
+      const parentOf = new Map()
+      for (const s of sessions) {
+        if (s && s.parentId && s.parentId !== s.id) parentOf.set(s.id, s.parentId)
+      }
+      const cache = new Map()
+      return (id) => {
+        if (cache.has(id)) return cache.get(id)
+        const path = []
+        let cur = id
+        while (parentOf.has(cur) && path.length < 64) {
+          path.push(cur)
+          cur = parentOf.get(cur)
+        }
+        for (const step of path) cache.set(step, cur)
+        cache.set(id, cur)
+        return cur
+      }
+    }
+
     function useJson(url, enabled) {
       const [state, setState] = useState({ loading: false, error: null, data: null })
       const load = useCallback(
@@ -321,7 +429,7 @@ window.__ModuleLoader__.load({
       return { ...state, load }
     }
 
-    function Spark({ values }) {
+    function Spark({ values, color }) {
       const max = Math.max(1, ...values)
       const width = values.length * 5
       return h(
@@ -335,7 +443,7 @@ window.__ModuleLoader__.load({
             width: 3,
             height: Math.max(1, Math.round((v / max) * 18)),
             rx: 1,
-            fill: v > 0 ? COLOR.brand : COLOR.border,
+            fill: v > 0 ? color || COLOR.brand : COLOR.border,
             opacity: v > 0 ? 0.35 + 0.65 * (v / max) : 1,
           }),
         ),
@@ -361,7 +469,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function StatCard({ label, value, hint }) {
+    function StatCard({ label, value, hint, color }) {
       return h(
         'div',
         {
@@ -370,12 +478,27 @@ window.__ModuleLoader__.load({
             minWidth: 110,
             padding: '10px 12px',
             borderRadius: 10,
-            border: '1px solid ' + COLOR.border,
-            background: COLOR.layer1,
+            border: '1px solid ' + (color ? 'color-mix(in srgb, ' + color + ' 26%, ' + COLOR.border + ')' : COLOR.border),
+            // 每张统计卡一个色卡底：从左上到右下淡出，标题行一眼能分块
+            background: color
+              ? 'linear-gradient(160deg, color-mix(in srgb, ' + color + ' 14%, ' + COLOR.layer1 + '), color-mix(in srgb, ' + color + ' 4%, ' + COLOR.layer1 + '))'
+              : COLOR.layer1,
+            boxShadow: color ? 'inset 0 1px 0 color-mix(in srgb, ' + color + ' 16%, transparent)' : 'none',
           },
         },
         h('div', { style: { fontSize: 12, color: COLOR.dim } }, label),
-        h('div', { style: { fontSize: 20, fontWeight: 600, marginTop: 2 } }, value),
+        h(
+          'div',
+          {
+            style: {
+              fontSize: 20,
+              fontWeight: 600,
+              marginTop: 2,
+              color: color ? 'color-mix(in srgb, ' + color + ' 45%, ' + COLOR.text + ')' : COLOR.text,
+            },
+          },
+          value,
+        ),
         hint ? h('div', { style: { fontSize: 11, color: COLOR.dim, marginTop: 2 } }, hint) : null,
       )
     }
@@ -392,7 +515,7 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function SessionRow({ sessionId, title, days, t, act, busy }) {
+    function SessionRow({ sessionId, title, days, t, act, busy, depth, subagent }) {
       return h(
         'div',
         {
@@ -402,6 +525,7 @@ window.__ModuleLoader__.load({
             gap: 8,
             alignItems: 'center',
             padding: '5px 8px',
+            paddingLeft: 8 + (depth || 0) * 16,
             borderTop: '1px solid ' + COLOR.border,
             fontSize: 12,
           },
@@ -412,10 +536,32 @@ window.__ModuleLoader__.load({
           h(
             'div',
             {
-              style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-              title: title,
+              style: { display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 },
+              title: subagent ? t('subagentHint') : title,
             },
-            title,
+            (depth || 0) > 0
+              ? h('span', { style: { flex: '0 0 auto', color: COLOR.dim, fontSize: 11 } }, '↳')
+              : null,
+            subagent
+              ? h('span', {
+                  style: {
+                    flex: '0 0 auto',
+                    fontSize: 10,
+                    borderRadius: 4,
+                    padding: '0 5px',
+                    color: COLOR.dim,
+                    border: '1px solid ' + COLOR.borderStrong,
+                  },
+                }, t('subagents'))
+              : null,
+            h(
+              'div',
+              {
+                style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
+                title: title,
+              },
+              title,
+            ),
           ),
           days && days.length
             ? h(
@@ -442,7 +588,13 @@ window.__ModuleLoader__.load({
       const [filter, setFilter] = useState('all')
       const [sort, setSort] = useState('recent')
       const [expanded, setExpanded] = useState({})
+      // 子代理默认折叠：主对话行上显示「▸ N 子代理」，点开才展开
+      const [subOpen, setSubOpen] = useState({})
+      const [hoverRow, setHoverRow] = useState(null)
       const [hoverToday, setHoverToday] = useState(null)
+      // 「i」弹出的项目详情（地址、会话/轮次/耗时等不常看的数字）
+      const [detail, setDetail] = useState(null)
+      const [copied, setCopied] = useState(false)
       const now = Date.now()
 
       // ── 今日：今天用过 / 今天新开的对话，按工作区聚合 ──────────────────
@@ -463,6 +615,8 @@ window.__ModuleLoader__.load({
       const today = useMemo(() => {
         const byKey = new Map()
         let sessions = 0
+        let roots = 0
+        let subagents = 0
         let created = 0
         const all = doc.workspaces.concat(doc.unassigned || [])
         for (const r of all) {
@@ -473,15 +627,18 @@ window.__ModuleLoader__.load({
             if (!inToday(s.lastAt)) continue
             const isNew = inToday(s.createdAt)
             if (isNew) fresh += 1
-            items.push({ id: s.id, title: s.title, lastAt: s.lastAt, isNew })
+            items.push({ id: s.id, title: s.title, lastAt: s.lastAt, isNew, parentId: s.parentId || null })
           }
           if (!items.length) continue
+          const kids = items.filter((s) => s.parentId).length
           items.sort((a, b) => b.lastAt - a.lastAt)
-          byKey.set(key, { total: items.length, fresh, items })
+          byKey.set(key, { total: items.length, roots: items.length - kids, subagents: kids, fresh, items })
           sessions += items.length
+          roots += items.length - kids
+          subagents += kids
           created += fresh
         }
-        return { byKey, sessions, created, workspaces: byKey.size }
+        return { byKey, sessions, roots, subagents, created, workspaces: byKey.size }
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [doc, todayStart])
 
@@ -505,24 +662,33 @@ window.__ModuleLoader__.load({
         ['cold', t('cold')],
       ]
 
-      const renderSession = (s) => {
+      const renderSession = (s, depth, kids, accent) => {
         const todaySession = inToday(s.lastAt)
         const isNew = todaySession && inToday(s.createdAt)
+        const level = depth || 0
+        const childCount = kids || 0
+        const subOpenHere = subOpen[s.id] === true
         return h(
           'div',
           {
             key: s.id,
             style: {
               display: 'grid',
-              gridTemplateColumns: '1fr 92px 60px 92px 96px',
+              gridTemplateColumns: '1fr 92px auto',
               gap: 8,
               alignItems: 'center',
               padding: '6px 8px',
+              paddingLeft: 8 + level * 16,
               borderTop: '1px solid ' + COLOR.border,
               fontSize: 12,
-              opacity: s.archived ? 0.55 : 1,
+              // 已归档不再挂徽标（它不常看），只把这一行压暗
+              opacity: s.archived ? 0.5 : 1,
               background: todaySession ? 'color-mix(in srgb, ' + HEAT + ' 8%, transparent)' : 'transparent',
-              boxShadow: todaySession ? 'inset 3px 0 0 color-mix(in srgb, ' + HEAT + ' 55%, transparent)' : 'none',
+              boxShadow: todaySession
+                ? 'inset 3px 0 0 color-mix(in srgb, ' + HEAT + ' 55%, transparent)'
+                : accent
+                  ? 'inset 2px 0 0 color-mix(in srgb, ' + accent + ' 22%, transparent)'
+                  : 'none',
             },
           },
           h(
@@ -531,6 +697,35 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
+              childCount
+                ? h(
+                    'button',
+                    {
+                      onClick: (event) => {
+                        event.stopPropagation()
+                        setSubOpen((v) => ({ ...v, [s.id]: !subOpenHere }))
+                      },
+                      title: subOpenHere ? t('hideSubagents') : t('showSubagents'),
+                      style: {
+                        flex: '0 0 auto',
+                        padding: '0 5px',
+                        fontSize: 10.5,
+                        lineHeight: '16px',
+                        borderRadius: 4,
+                        cursor: 'pointer',
+                        border: '1px solid ' + COLOR.borderStrong,
+                        background: 'transparent',
+                        color: subOpenHere ? COLOR.brand : COLOR.dim,
+                      },
+                    },
+                    (subOpenHere ? '▾ ' : '▸ ') + childCount + ' ' + t('subagents'),
+                  )
+                : level > 0
+                  ? h('span', { style: { flex: '0 0 auto', color: COLOR.dim, fontSize: 11 } }, '↳')
+                  : null,
+              level > 0
+                ? h(Badge, { label: t('subagents'), color: COLOR.idle })
+                : null,
               todaySession
                 ? h(
                     'span',
@@ -550,15 +745,15 @@ window.__ModuleLoader__.load({
                 : null,
               h(
                 'div',
-                { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }, title: s.title },
+                {
+                  style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
+                  title: level > 0 ? t('subagentHint') + ' — ' + s.title : s.title,
+                },
                 s.title,
               ),
             ),
-            s.archived ? h('div', { style: { marginTop: 2 } }, h(Badge, { label: t('archived'), color: COLOR.idle })) : null,
           ),
           h('div', { style: { color: COLOR.dim } }, rel(s.lastAt, now)),
-          h('div', { style: { color: COLOR.dim } }, String(s.turns)),
-          h('div', { style: { color: COLOR.dim } }, dur(s.workMs)),
           h(
             'div',
             { style: { display: 'flex', gap: 6, justifyContent: 'flex-end' } },
@@ -574,18 +769,39 @@ window.__ModuleLoader__.load({
 
       const renderRow = (r) => {
         const open = expanded[r.id] === true
+        const key = r.id || r.path
+        const color = wsColor.get(key)
+        const activeToday = today.byKey.get(key)
+        const hovered = hoverRow === key
+        // 每行自带工作区身份色：左边 4px 实条 + 从左侧淡出的底色 + 标题前色点 + 同色描边，
+        // 扫一眼就能区分「这是哪个工作区」，而不是只能看那条竖线。
+        const wash = (strength) =>
+          color
+            ? 'linear-gradient(100deg, color-mix(in srgb, ' + color + ' ' + strength + '%, transparent) 0, ' +
+              'color-mix(in srgb, ' + color + ' ' + Math.round(strength / 3) + '%, transparent) 180px, ' +
+              'transparent 300px), ' + COLOR.layer1
+            : COLOR.layer1
         const suggest = r.days !== null && r.days > 20 && r.sessions > 0
         return h(
           'div',
           {
-            key: (r.id || 'unassigned') + r.path,
+            key: key + r.path,
+            onMouseEnter: () => setHoverRow(key),
+            onMouseLeave: () => setHoverRow(null),
             style: {
               position: 'relative',
-              border: '1px solid ' + COLOR.border,
+              // 今天动过的用本色，其它条目整体压淡一档，形成「今天 / 不是今天」的层次
+              border:
+                '1px solid ' +
+                (color
+                  ? 'color-mix(in srgb, ' + color + ' ' + (activeToday ? 30 : 14) + '%, ' + COLOR.border + ')'
+                  : COLOR.border),
               borderRadius: 10,
-              background: COLOR.layer1,
+              background: wash(activeToday ? (hovered ? 24 : 15) : hovered ? 13 : 7),
+              boxShadow: hovered && color ? '0 6px 18px color-mix(in srgb, ' + color + ' 16%, transparent)' : 'none',
               marginBottom: 8,
               overflow: 'hidden',
+              transition: 'box-shadow 120ms ease, background 120ms ease',
             },
           },
           h('div', {
@@ -594,15 +810,13 @@ window.__ModuleLoader__.load({
               left: 0,
               top: 8,
               bottom: 8,
-              width: 3,
+              width: 4,
               borderRadius: 2,
-              background: (() => {
-                const c = wsColor.get(r.id || r.path)
-                if (!c) return 'transparent'
-                return today.byKey.get(r.id || r.path)
-                  ? c
-                  : 'color-mix(in srgb, ' + c + ' 30%, transparent)'
-              })(),
+              background: !color
+                ? 'transparent'
+                : activeToday
+                  ? color
+                  : 'color-mix(in srgb, ' + color + ' 28%, transparent)',
             },
           }),
           h(
@@ -610,7 +824,7 @@ window.__ModuleLoader__.load({
             {
               style: {
                 display: 'grid',
-                gridTemplateColumns: 'minmax(200px, 1fr) 92px 74px 64px 108px 86px 88px 150px',
+                gridTemplateColumns: 'minmax(200px, 1fr) 92px 86px 96px 26px 20px',
                 gap: 10,
                 alignItems: 'center',
                 padding: '9px 12px',
@@ -623,27 +837,23 @@ window.__ModuleLoader__.load({
               { style: { minWidth: 0 } },
               h(
                 'div',
-                { style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, title: r.path },
+                {
+                  style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                  title: r.path,
+                },
                 r.title,
               ),
-              h(
-                'div',
-                { style: { fontSize: 11, color: COLOR.dim, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, title: r.path },
-                r.path,
-              ),
-              h(
-                'div',
-                { style: { marginTop: 4, display: 'flex', gap: 6, flexWrap: 'wrap' } },
-                !r.exists ? h(Badge, { label: t('dirMissing'), color: COLOR.error }) : null,
-                suggest ? h(Badge, { label: t('suggestArchive'), color: COLOR.warn }) : null,
-                r.archivedSessions ? h(Badge, { label: t('archived') + ' ' + r.archivedSessions, color: COLOR.idle }) : null,
-              ),
+              !r.exists || suggest
+                ? h(
+                    'div',
+                    { style: { marginTop: 4, display: 'flex', gap: 6, flexWrap: 'wrap' } },
+                    !r.exists ? h(Badge, { label: t('dirMissing'), color: COLOR.error }) : null,
+                    suggest ? h(Badge, { label: t('suggestArchive'), color: COLOR.warn }) : null,
+                  )
+                : null,
             ),
             h('div', { style: { fontSize: 12 } }, rel(r.lastAt, now)),
-            h('div', { style: { fontSize: 12 } }, r.archivedSessions ? r.liveSessions + ' / ' + r.sessions : String(r.sessions)),
-            h('div', { style: { fontSize: 12, color: COLOR.dim } }, String(r.turns)),
-            h('div', { style: { fontSize: 12 } }, dur(r.workMs)),
-            h('div', { style: { display: 'flex', alignItems: 'center' } }, h(Spark, { values: r.trend })),
+            h('div', { style: { display: 'flex', alignItems: 'center' } }, h(Spark, { values: r.trend, color })),
             (() => {
               const td = today.byKey.get(r.id || r.path)
               if (!td) return h('div', { style: { fontSize: 12, color: COLOR.borderStrong } }, '—')
@@ -666,24 +876,215 @@ window.__ModuleLoader__.load({
                       fontWeight: 600,
                       cursor: 'help',
                       color: 'color-mix(in srgb, ' + HEAT + ' 72%, ' + COLOR.text + ')',
-                      background: 'color-mix(in srgb, ' + HEAT + ' ' + heatOf(td.total) + '%, transparent)',
+                      background: 'color-mix(in srgb, ' + HEAT + ' ' + heatOf(td.roots) + '%, transparent)',
                     },
                   },
-                  t('todayPill') + ' ' + td.total,
+                  t('todayPill') + ' ' + td.roots,
+                  td.subagents ? h('span', { style: { opacity: 0.7 } }, ' +' + td.subagents) : null,
                 ),
               )
             })(),
-            h('div', { style: { fontSize: 11, color: COLOR.dim, textAlign: 'right' } }, open ? t('collapse') : t('expand')),
+            h(
+              'button',
+              {
+                onClick: (event) => {
+                  event.stopPropagation()
+                  const rect = event.currentTarget.getBoundingClientRect()
+                  const same = detail && detail.rec === r
+                  setDetail(
+                    same
+                      ? null
+                      : {
+                          rec: r,
+                          color,
+                          rect: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom },
+                        },
+                  )
+                  setCopied(false)
+                },
+                title: t('details'),
+                style: {
+                  width: 20,
+                  height: 20,
+                  padding: 0,
+                  borderRadius: 10,
+                  border: '1px solid ' + (color ? 'color-mix(in srgb, ' + color + ' 38%, ' + COLOR.border + ')' : COLOR.borderStrong),
+                  background: detail && detail.rec === r ? 'color-mix(in srgb, ' + (color || COLOR.brand) + ' 18%, transparent)' : 'transparent',
+                  color: color ? 'color-mix(in srgb, ' + color + ' 62%, ' + COLOR.text + ')' : COLOR.dim,
+                  fontSize: 11,
+                  lineHeight: 1,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  fontFamily: 'inherit',
+                },
+              },
+              'i',
+            ),
+            h(
+              'div',
+              {
+                style: {
+                  fontSize: 11,
+                  color: open ? (color || COLOR.brand) : COLOR.dim,
+                  textAlign: 'right',
+                  transition: 'color 120ms ease',
+                },
+              },
+              open ? '▾' : '▸',
+            ),
           ),
           open
             ? h(
                 'div',
-                { style: { padding: '2px 12px 10px 12px', background: COLOR.layer2 } },
+                {
+                  style: {
+                    padding: '2px 12px 10px 12px',
+                    background: color ? 'color-mix(in srgb, ' + color + ' 6%, ' + COLOR.layer2 + ')' : COLOR.layer2,
+                  },
+                },
                 r.sessionList.length
-                  ? r.sessionList.map(renderSession)
+                  ? (() => {
+                      const counts = childCounts(r.sessionList)
+                      return lineageRows(r.sessionList, (id) => subOpen[id] === true)
+                        .filter((row) => row.visible)
+                        .map(({ item, depth }) => renderSession(item, depth, counts.get(item.id) || 0, color))
+                    })()
                   : h('div', { style: { padding: '10px 4px', color: COLOR.dim, fontSize: 12 } }, t('noSessions')),
               )
             : null,
+        )
+      }
+
+      // 「i」弹出的项目详情：地址 + 平时不常看的数字（会话/轮次/耗时/已归档）
+      const renderDetail = () => {
+        const rec = detail.rec
+        const accent = detail.color || COLOR.brand
+        const width = 336
+        const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
+        const vh = typeof window !== 'undefined' ? window.innerHeight : 800
+        const anchor = detail.rect
+        const height = 250
+        let left = Math.min(Math.max(8, anchor.right - width), Math.max(8, vw - width - 8))
+        let top = anchor.bottom + 8
+        if (top + height > vh - 8) top = Math.max(8, anchor.top - height - 8)
+        const subagents = rec.subagents || 0
+        const roots = typeof rec.rootSessions === 'number' ? rec.rootSessions : rec.sessions - subagents
+        const row = (label, value) =>
+          h(
+            'div',
+            { style: { display: 'flex', alignItems: 'baseline', gap: 10, fontSize: 12, lineHeight: '20px' } },
+            h('span', { style: { flex: '0 0 76px', color: COLOR.dim } }, label),
+            h('span', { style: { flex: 1, minWidth: 0, whiteSpace: 'normal', wordBreak: 'break-word' } }, value),
+          )
+        return h(
+          'div',
+          { key: 'ws-detail-layer', style: { position: 'fixed', inset: 0, zIndex: 1100 } },
+          h('div', {
+            style: { position: 'absolute', inset: 0 },
+            onClick: () => setDetail(null),
+          }),
+          h(
+            'div',
+            {
+              style: {
+                position: 'absolute',
+                left,
+                top,
+                width,
+                padding: '11px 13px 12px',
+                borderRadius: 10,
+                border: '1px solid color-mix(in srgb, ' + accent + ' 30%, ' + COLOR.borderStrong + ')',
+                background: COLOR.layer1,
+                boxShadow: '0 16px 40px rgba(0, 0, 0, 0.22)',
+              },
+              onClick: (event) => event.stopPropagation(),
+            },
+            h(
+              'div',
+              { style: { display: 'flex', alignItems: 'center', gap: 7, marginBottom: 8 } },
+              h('span', {
+                style: { width: 8, height: 8, borderRadius: 4, flex: '0 0 auto', background: accent },
+              }),
+              h(
+                'div',
+                {
+                  style: { flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                  title: rec.title,
+                },
+                rec.title,
+              ),
+              h(
+                'button',
+                {
+                  onClick: () => setDetail(null),
+                  title: t('close'),
+                  style: { border: 0, background: 'none', color: COLOR.dim, cursor: 'pointer', fontSize: 13, lineHeight: 1, padding: '0 2px' },
+                },
+                '×',
+              ),
+            ),
+            h(
+              'div',
+              { style: { marginBottom: 9 } },
+              h(
+                'div',
+                { style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3 } },
+                h('span', { style: { fontSize: 11, color: COLOR.dim } }, t('projectPath')),
+                h(
+                  'button',
+                  {
+                    onClick: () => {
+                      try {
+                        if (navigator.clipboard && navigator.clipboard.writeText) {
+                          navigator.clipboard.writeText(rec.path)
+                          setCopied(true)
+                        }
+                      } catch {
+                        /* clipboard may be unavailable; the text stays selectable */
+                      }
+                    },
+                    style: {
+                      border: 0,
+                      background: 'none',
+                      padding: 0,
+                      fontSize: 11,
+                      color: accent,
+                      cursor: 'pointer',
+                      textDecoration: 'underline',
+                    },
+                  },
+                  copied ? t('copied') : t('copy'),
+                ),
+              ),
+              h(
+                'div',
+                {
+                  style: {
+                    padding: '6px 8px',
+                    borderRadius: 6,
+                    background: COLOR.layer2,
+                    border: '1px solid ' + COLOR.border,
+                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+                    fontSize: 11,
+                    lineHeight: '16px',
+                    wordBreak: 'break-all',
+                    userSelect: 'text',
+                    color: COLOR.text,
+                  },
+                },
+                rec.path || '—',
+              ),
+            ),
+            row(t('colLast'), rel(rec.lastAt, now)),
+            row(
+              t('colSessions'),
+              String(roots) + (subagents ? '  (' + t('subagents') + ' ' + subagents + ')' : ''),
+            ),
+            row(t('colTurns'), String(rec.turns || 0)),
+            row(t('workTime'), dur(rec.workMs)),
+            rec.archivedSessions ? row(t('archived'), String(rec.archivedSessions)) : null,
+            !rec.exists ? row(t('dirMissing'), t('yes')) : null,
+          ),
         )
       }
 
@@ -731,7 +1132,7 @@ window.__ModuleLoader__.load({
             h(
               'span',
               { style: { flex: '0 0 auto', fontSize: 11, fontWeight: 600, color: 'color-mix(in srgb, ' + HEAT + ' 72%, ' + COLOR.text + ')' } },
-              t('todayPill') + ' ' + rec.total,
+              t('todayPill') + ' ' + rec.roots + (rec.subagents ? ' · ' + rec.subagents + ' ' + t('subagents') : ''),
             ),
           ),
           h(
@@ -751,7 +1152,7 @@ window.__ModuleLoader__.load({
               h(
                 'span',
                 { style: { flex: 1, minWidth: 0, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-                s.title,
+                (s.parentId ? '↳ ' : '') + s.title,
               ),
               s.isNew
                 ? h(
@@ -783,11 +1184,16 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { style: { display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap' } },
-          h(StatCard, { label: t('totalWorkspaces'), value: String(doc.totals.workspaces) }),
-          h(StatCard, { label: t('totalSessions'), value: String(doc.totals.sessions) }),
-          h(StatCard, { label: t('activeWorkspaces'), value: String(doc.totals.active7) }),
-          h(StatCard, { label: t('sleeping'), value: String(doc.totals.sleeping) }),
-          h(StatCard, { label: t('archivedSessions'), value: String(doc.totals.archivedSessions) }),
+          h(StatCard, { label: t('totalWorkspaces'), value: String(doc.totals.workspaces), color: '#1f6feb' }),
+          h(StatCard, {
+            label: t('totalSessions'),
+            value: String(typeof doc.totals.rootSessions === 'number' ? doc.totals.rootSessions : doc.totals.sessions),
+            hint: doc.totals.subagentSessions ? t('subagents') + ' ' + doc.totals.subagentSessions : undefined,
+            color: '#7c3aed',
+          }),
+          h(StatCard, { label: t('activeWorkspaces'), value: String(doc.totals.active7), color: HEAT }),
+          h(StatCard, { label: t('sleeping'), value: String(doc.totals.sleeping), color: '#d97706' }),
+          h(StatCard, { label: t('archivedSessions'), value: String(doc.totals.archivedSessions), color: '#64748b' }),
         ),
         today.sessions
           ? h(
@@ -815,9 +1221,10 @@ window.__ModuleLoader__.load({
                   ' ' +
                   t('workspacesUsed') +
                   ' · ' +
-                  today.sessions +
+                  today.roots +
                   ' ' +
                   t('conversations') +
+                  (today.subagents ? ' · ' + today.subagents + ' ' + t('subagents') : '') +
                   (today.created ? ' (' + t('todayNew') + ' ' + today.created + ')' : ''),
               ),
               h('span', { style: { fontSize: 11.5, color: COLOR.dim } }, t('todayHint')),
@@ -879,6 +1286,7 @@ window.__ModuleLoader__.load({
             )
           : null,
         hoverToday ? renderTodayTip() : null,
+        detail ? renderDetail() : null,
       )
     }
 
@@ -986,9 +1394,13 @@ window.__ModuleLoader__.load({
         return m
       }, [activity])
 
+      // 子代理会话 → 顶层对话：月视图的格子宽度、当天计数都只数顶层对话
+      const rootOf = useMemo(() => rootResolver(activity.sessions), [activity])
+
       const monthIndex = useMemo(() => {
         const byDay = new Map()
         const wsDays = new Map()
+        const rootByDay = new Map()
         for (const r of activity.records) {
           if (r.d.slice(0, 7) !== month) continue
           let day = byDay.get(r.d)
@@ -1002,6 +1414,19 @@ window.__ModuleLoader__.load({
             day.set(r.w, set)
           }
           set.add(r.s)
+          // 顶层对话集合：同一天同一个工作区里，几个子代理只算它们主对话那一次
+          const rootId = rootOf(r.s)
+          let roots = rootByDay.get(r.d)
+          if (!roots) {
+            roots = new Map()
+            rootByDay.set(r.d, roots)
+          }
+          let rootSet = roots.get(r.w)
+          if (!rootSet) {
+            rootSet = new Set()
+            roots.set(r.w, rootSet)
+          }
+          rootSet.add(rootId)
           let ws = wsDays.get(r.w)
           if (!ws) {
             ws = new Map()
@@ -1014,8 +1439,8 @@ window.__ModuleLoader__.load({
           }
           perWs.add(r.s)
         }
-        return { byDay, wsDays }
-      }, [activity, month])
+        return { byDay, wsDays, rootByDay }
+      }, [activity, month, rootOf])
 
       const monthRecords = useMemo(
         () => activity.records.filter((r) => r.d.slice(0, 7) === month),
@@ -1058,7 +1483,19 @@ window.__ModuleLoader__.load({
         [monthIndex, wsFilter],
       )
 
-      const dayCount = useCallback((day) => daySessions(day).length, [daySessions])
+      const dayCount = useCallback(
+        (day) => {
+          const roots = monthIndex.rootByDay.get(day)
+          if (!roots) return 0
+          let n = 0
+          for (const [wsId, set] of roots) {
+            if (wsFilter && wsId !== wsFilter) continue
+            n += set.size
+          }
+          return n
+        },
+        [monthIndex, wsFilter],
+      )
 
       const dayWorkspaces = useCallback(
         (day) => {
@@ -1066,9 +1503,11 @@ window.__ModuleLoader__.load({
           // the filtered one stays solid, the others fade, so the month shape is still readable
           const dayMap = monthIndex.byDay.get(day)
           if (!dayMap) return []
+          const roots = monthIndex.rootByDay.get(day)
           const out = []
-          for (const [wsId, set] of dayMap) {
-            out.push({ wsId, count: set.size })
+          for (const [wsId] of dayMap) {
+            const set = roots && roots.get(wsId)
+            out.push({ wsId, count: set ? set.size : 0 })
           }
           return out.sort((a, b) => b.count - a.count)
         },
@@ -1081,6 +1520,22 @@ window.__ModuleLoader__.load({
         [monthRecords, wsFilter],
       )
       const monthSessionCount = useMemo(() => new Set(filteredMonth.map((r) => r.s)).size, [filteredMonth])
+      // 子代理不算一次对话：本月对话数按「顶层对话」去重，子代理会话单独计数
+      const monthRootCount = useMemo(() => {
+        const roots = new Set()
+        for (const r of filteredMonth) roots.add(rootOf(r.s))
+        return roots.size
+      }, [filteredMonth, rootOf])
+      const monthSubagentCount = useMemo(() => {
+        const seen = new Set()
+        let n = 0
+        for (const r of filteredMonth) {
+          if (seen.has(r.s)) continue
+          seen.add(r.s)
+          if ((sessInfo.get(r.s) || {}).parentId) n += 1
+        }
+        return n
+      }, [filteredMonth, sessInfo])
       const monthWsCount = useMemo(() => new Set(filteredMonth.map((r) => r.w)).size, [filteredMonth])
 
       // 最长连续活跃天数
@@ -1100,7 +1555,7 @@ window.__ModuleLoader__.load({
         return best
       }, [cells, dayCount])
 
-      // 环比上月对话数
+      // 环比上月对话数（同样只数顶层会话）
       const mom = useMemo(() => {
         const [y, m] = month.split('-').map(Number)
         const prev = new Date(y, m - 2, 1)
@@ -1108,9 +1563,10 @@ window.__ModuleLoader__.load({
         const prevRecords = activity.records.filter(
           (r) => r.d.slice(0, 7) === prevKey && (!wsFilter || r.w === wsFilter),
         )
-        const prevSessions = new Set(prevRecords.map((r) => r.s)).size
-        return { prevSessions, diff: monthSessionCount - prevSessions }
-      }, [activity, month, wsFilter, monthSessionCount])
+        const prevRoots = new Set()
+        for (const r of prevRecords) prevRoots.add(rootOf(r.s))
+        return { prevSessions: prevRoots.size, diff: monthRootCount - prevRoots.size }
+      }, [activity, month, wsFilter, monthRootCount, rootOf])
 
       useEffect(() => {
         // 翻月时收起悬停预览
@@ -1153,11 +1609,22 @@ window.__ModuleLoader__.load({
         const set = dayMap && dayMap.get(peek.wsId)
         if (!set || !set.size) return null
         const ids = [...set]
+        // 同一天的会话也按谱系排：主对话在前，它派发的子代理缩进跟在后面
+        const items = ids.map((sid) => ({ id: sid, parentId: (sessInfo.get(sid) || {}).parentId || null }))
+        const rows = lineageRows(items)
+        // 计数口径：顶层对话去重，子代理只数它自己那条会话
+        const rootSet = new Set()
+        let kids = 0
+        for (const sid of ids) {
+          rootSet.add(rootOf(sid))
+          if ((sessInfo.get(sid) || {}).parentId) kids += 1
+        }
+        const roots = rootSet.size
         const anchor = peek.rect
         const ROW = 24
         const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
         const vh = typeof window !== 'undefined' ? window.innerHeight : 800
-        const bodyH = ids.length * ROW
+        const bodyH = rows.length * ROW
         const footerH = 38
         const width = 340
         // 贴在格子下方（鼠标从段里往下移出来，不会经过别的段，才能点到浮层里的行）
@@ -1191,7 +1658,7 @@ window.__ModuleLoader__.load({
           peekKeyRef.current = null
           setWsFilter(wsId === wsFilter ? '' : wsId)
         }
-        const tipRow = (key, wsId, label, right, onPick) =>
+        const tipRow = (key, wsId, label, right, onPick, depth) =>
           h(
             'div',
             {
@@ -1206,16 +1673,17 @@ window.__ModuleLoader__.load({
                 gap: 8,
                 height: ROW - 2,
                 padding: '0 6px',
+                paddingLeft: depth ? 6 + depth * 14 : 6,
                 marginLeft: -6,
                 borderRadius: 6,
                 cursor: 'pointer',
                 background: hoverRow === key ? 'color-mix(in srgb, ' + COLOR.brand + ' 8%, transparent)' : 'transparent',
               },
             },
-            dot(wsId),
+            depth ? h('span', { style: { flex: '0 0 auto', color: COLOR.dim, fontSize: 11 } }, '↳') : dot(wsId),
             h(
               'span',
-              { style: { flex: 1, minWidth: 0, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+              { style: { flex: 1, minWidth: 0, fontSize: depth ? 11.5 : 12, color: depth ? COLOR.dim : undefined, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
               label,
             ),
             right
@@ -1261,13 +1729,22 @@ window.__ModuleLoader__.load({
             h(
               'span',
               { style: { flex: '0 0 auto', fontSize: 11, color: COLOR.dim } },
-              ids.length + ' ' + t('conversations'),
+              roots + ' ' + t('conversations') + (kids ? ' · ' + kids + ' ' + t('subagents') : ''),
             ),
           ),
           h(
             'div',
             { style: { maxHeight: listMax, overflowY: 'auto', overflowX: 'hidden', marginRight: -6, paddingRight: 6 } },
-            ids.map((sid) => tipRow(sid, peek.wsId, (sessInfo.get(sid) || {}).title || sid, null, () => openSession(sid))),
+            rows.map(({ item, depth }) =>
+              tipRow(
+                item.id,
+                peek.wsId,
+                (sessInfo.get(item.id) || {}).title || item.id,
+                null,
+                () => openSession(item.id),
+                depth,
+              ),
+            ),
           ),
           h(
             'div',
@@ -1371,7 +1848,7 @@ window.__ModuleLoader__.load({
           'div',
           { style: { display: 'flex', gap: 10, marginTop: 10, flexWrap: 'wrap', fontSize: 12, color: COLOR.dim } },
           h('span', null, t('monthActiveDays') + ' ' + activeDays.length + ' ' + t('days')),
-          h('span', null, '· ' + monthSessionCount + ' ' + t('conversations')),
+          h('span', null, '· ' + monthRootCount + ' ' + t('conversations') + (monthSubagentCount ? ' · ' + monthSubagentCount + ' ' + t('subagents') : '')),
           h('span', null, '· ' + monthWsCount + ' ' + t('workspacesUsed')),
           h('span', null, '· ' + t('streak') + ' ' + streak + ' ' + t('days')),
           h('span', { style: { color: mom.diff >= 0 ? COLOR.brand : COLOR.error } }, '· ' + momText),
@@ -1424,6 +1901,14 @@ window.__ModuleLoader__.load({
             const isWeekend = wd >= 5
             const wsOnDay = dayWorkspaces(day)
             const active = isToday || selected
+            // 每列（周一…周日）一种颜色：同一列从上往下由深到浅，左右相邻列自然不同色。
+            // 用「第几周」决定浓度，格子之间只差一点点，整列看起来是一条连续渐变。
+            const columnTotal = Math.max(1, Math.round(cells.length / 7))
+            const columnPos = columnTotal > 1 ? Math.floor(i / 7) / (columnTotal - 1) : 0
+            const colTop = isWeekend ? 10 : 8
+            const colBottom = isWeekend ? 4 : 3
+            const colAlpha = Math.round((colTop + (colBottom - colTop) * columnPos) * 10) / 10
+            const weekTint = WEEK_PALETTE[wd]
             return h(
               'div',
               {
@@ -1476,10 +1961,8 @@ window.__ModuleLoader__.load({
                   display: 'flex',
                   flexDirection: 'column',
                   background: isToday
-                    ? 'color-mix(in srgb, ' + COLOR.brand + ' 7%, transparent)'
-                    : isWeekend
-                      ? 'color-mix(in srgb, ' + COLOR.dim + ' 9%, transparent)'
-                      : 'color-mix(in srgb, ' + COLOR.dim + ' 4%, transparent)',
+                    ? 'color-mix(in srgb, ' + COLOR.brand + ' 10%, transparent)'
+                    : 'color-mix(in srgb, ' + weekTint + ' ' + colAlpha + '%, transparent)',
                   border: '1px solid transparent',
                   boxShadow: active
                     ? 'inset 0 0 0 1.5px ' + (isToday ? COLOR.brand : COLOR.borderStrong)
@@ -1553,7 +2036,13 @@ window.__ModuleLoader__.load({
                             alignItems: 'center',
                             justifyContent: 'center',
                             borderRadius: 4,
-                            background: 'color-mix(in srgb, ' + color + ' 78%, transparent)',
+                            // 每一段自己也是一条向下的渐变：上深下浅，左右相邻段是不同工作区
+                            background:
+                              'linear-gradient(180deg, color-mix(in srgb, ' +
+                              color +
+                              ' 86%, transparent), color-mix(in srgb, ' +
+                              color +
+                              ' 64%, transparent))',
                             opacity: dimmed ? 0.22 : 1,
                             overflow: 'hidden',
                             cursor: 'pointer',
@@ -1596,7 +2085,11 @@ window.__ModuleLoader__.load({
             'div',
             { style: { padding: '8px 12px', fontSize: 12, fontWeight: 600, display: 'flex', justifyContent: 'space-between' } },
             h('span', null, selectedDay ? Number(selectedDay.slice(5, 7)) + ' 月 ' + Number(selectedDay.slice(8)) + ' 日 · ' + t('dayTitle') : t('pickDay')),
-            h('span', { style: { color: COLOR.dim, fontWeight: 400 } }, detailSessions.length + ' ' + t('conversations')),
+            h(
+              'span',
+              { style: { color: COLOR.dim, fontWeight: 400 } },
+              new Set(detailSessions.map(({ sid }) => rootOf(sid))).size + ' ' + t('conversations'),
+            ),
           ),
           selectedDay && detailSessions.length
             ? [...detailByWs.entries()].map(([wsId, ids]) =>
@@ -1610,7 +2103,16 @@ window.__ModuleLoader__.load({
                       style: { width: 7, height: 7, borderRadius: 4, background: colorMap.get(wsId) || COLOR.brand },
                     }),
                     h('span', null, wsTitle.get(wsId) || wsId),
-                    h('span', { style: { color: COLOR.dim, fontWeight: 400, fontSize: 11 } }, ids.length + ' ' + t('conversations')),
+                    h(
+                      'span',
+                      { style: { color: COLOR.dim, fontWeight: 400, fontSize: 11 } },
+                      (() => {
+                        const roots = new Set(ids.map((sid) => rootOf(sid))).size
+                        let kids = 0
+                        for (const sid of ids) if ((sessInfo.get(sid) || {}).parentId) kids += 1
+                        return roots + ' ' + t('conversations') + (kids ? ' · ' + kids + ' ' + t('subagents') : '')
+                      })(),
+                    ),
                     h('span', { style: { flex: 1 } }),
                     goTimeline
                       ? h(
@@ -1624,11 +2126,11 @@ window.__ModuleLoader__.load({
                         )
                       : null,
                   ),
-                  ids
-                    .map((sid) => sessInfo.get(sid))
-                    .filter(Boolean)
-                    .map((s) =>
-                      h(SessionRow, {
+                  lineageRows(ids.map((sid) => ({ id: sid, parentId: (sessInfo.get(sid) || {}).parentId || null })))
+                    .map(({ item, depth }) => {
+                      const s = sessInfo.get(item.id)
+                      if (!s) return null
+                      return h(SessionRow, {
                         key: s.id,
                         sessionId: s.id,
                         title: s.title,
@@ -1636,8 +2138,10 @@ window.__ModuleLoader__.load({
                         t,
                         act,
                         busy,
-                      }),
-                    ),
+                        depth,
+                        subagent: depth > 0,
+                      })
+                    }),
                 ),
               )
             : h('div', { style: { padding: '10px 12px', color: COLOR.dim, fontSize: 12 } }, t('pickDay')),
@@ -1649,23 +2153,28 @@ window.__ModuleLoader__.load({
               h(
                 'div',
                 { style: { padding: '8px 12px', fontSize: 12, fontWeight: 600 } },
-                t('monthSessions') + ' · ' + (wsTitle.get(wsFilter) || wsFilter) + ' · ' + monthSessionCount,
+                t('monthSessions') + ' · ' + (wsTitle.get(wsFilter) || wsFilter) + ' · ' + monthRootCount,
               ),
-              [...new Set(filteredMonth.map((r) => r.s))]
-                .map((sid) => sessInfo.get(sid))
-                .filter(Boolean)
-                .sort((a, b) => String(b.days[b.days.length - 1] || '').localeCompare(String(a.days[a.days.length - 1] || '')))
-                .map((s) =>
+              (() => {
+                const items = [...new Set(filteredMonth.map((r) => r.s))]
+                  .map((sid) => sessInfo.get(sid))
+                  .filter(Boolean)
+                  .sort((a, b) => String(b.days[b.days.length - 1] || '').localeCompare(String(a.days[a.days.length - 1] || '')))
+                  .map((s) => ({ id: s.id, parentId: s.parentId || null, s }))
+                return lineageRows(items).map(({ item, depth }) =>
                   h(SessionRow, {
-                    key: s.id,
-                    sessionId: s.id,
-                    title: s.title,
-                    days: s.days.filter((d) => d.slice(0, 7) === month),
+                    key: item.s.id,
+                    sessionId: item.s.id,
+                    title: item.s.title,
+                    days: item.s.days.filter((d) => d.slice(0, 7) === month),
                     t,
                     act,
                     busy,
+                    depth,
+                    subagent: depth > 0,
                   }),
-                ),
+                )
+              })(),
             )
           : null,
         peek ? renderTip() : null,
@@ -1758,6 +2267,9 @@ window.__ModuleLoader__.load({
 
       const rows = useMemo(() => {
         const byDay = new Map()
+        const kidByDay = new Map()
+        const seenKids = new Map()
+        const rootOf = rootResolver(activity.sessions)
         for (const r of activity.records) {
           let day = byDay.get(r.d)
           if (!day) {
@@ -1769,7 +2281,34 @@ window.__ModuleLoader__.load({
             list = []
             day.set(r.w, list)
           }
-          if (list.indexOf(r.s) === -1) list.push(r.s)
+          // 时间轴每格只列「用户开的对话」：子代理归到它的主对话，不单独占一行
+          const root = rootOf(r.s)
+          if (list.indexOf(root) === -1) list.push(root)
+          if (root !== r.s) {
+            let seen = seenKids.get(r.d)
+            if (!seen) {
+              seen = new Map()
+              seenKids.set(r.d, seen)
+            }
+            let perWs = seen.get(r.w)
+            if (!perWs) {
+              perWs = new Set()
+              seen.set(r.w, perWs)
+            }
+            if (perWs.has(r.s)) continue
+            perWs.add(r.s)
+            let kids = kidByDay.get(r.d)
+            if (!kids) {
+              kids = new Map()
+              kidByDay.set(r.d, kids)
+            }
+            let counts = kids.get(r.w)
+            if (!counts) {
+              counts = new Map()
+              kids.set(r.w, counts)
+            }
+            counts.set(root, (counts.get(root) || 0) + 1)
+          }
         }
         const from = activity.range && activity.range.from
         const out = []
@@ -1779,7 +2318,7 @@ window.__ModuleLoader__.load({
           while (cursor <= todayTs) {
             const d = new Date(cursor)
             const key = d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate())
-            out.push({ d: key, cells: byDay.get(key) || new Map() })
+            out.push({ d: key, cells: byDay.get(key) || new Map(), kids: kidByDay.get(key) || new Map() })
             cursor += DAY
           }
         }
@@ -1968,9 +2507,13 @@ window.__ModuleLoader__.load({
         if (mondayKeyOf(rows[i - 1].d) !== mondayKeyOf(rows[i].d)) weekBoundaries.add(rows[i].d)
       }
 
+      let rowIndex = 0
       for (const row of rows) {
         const weekday = weekdayIndex(row.d)
         const weekdayColor = WEEK_PALETTE[weekday]
+        // 每一列（= 一个工作区）整体一种颜色：从上到下慢慢变浅，同一列内部连续，
+        // 相邻左右两列是不同工作区，颜色自然不同。
+        const rowPos = rows.length > 1 ? rowIndex / (rows.length - 1) : 0
         const monthStart = row.d.slice(8) === '01'
         const weekStart = weekBoundaries.has(row.d)
         children.push(
@@ -2006,6 +2549,7 @@ window.__ModuleLoader__.load({
         )
         columns.forEach((column) => {
           const ids = row.cells.get(column.id) || []
+          const kidsOf = row.kids ? row.kids.get(column.id) : undefined
           const color = colorById.get(column.id)
           const items = []
           if (!textMode) {
@@ -2057,7 +2601,7 @@ window.__ModuleLoader__.load({
                       background: hueColor(sid),
                     },
                   }),
-                  h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, s.title),
+                  h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, (kidsOf && kidsOf.get(sid) ? s.title + ' +' + kidsOf.get(sid) : s.title)),
                 ),
               )
             }
@@ -2114,7 +2658,7 @@ window.__ModuleLoader__.load({
                       background: hueColor(sid),
                     },
                   }),
-                  h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, s.title),
+                  h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, (s.parentId ? '↳ ' : '') + s.title + (kidsOf && kidsOf.get(sid) ? ' +' + kidsOf.get(sid) : '')),
                 ),
               )
             }
@@ -2138,13 +2682,21 @@ window.__ModuleLoader__.load({
                     : weekStart
                       ? '1px dashed ' + COLOR.borderStrong
                       : undefined,
-                  background: 'color-mix(in srgb, ' + color + ' ' + (ids.length ? '8%' : '3%') + ', ' + COLOR.layer1 + ')',
+                  background:
+                    'color-mix(in srgb, ' +
+                    color +
+                    ' ' +
+                    Math.round(((ids.length ? 11 : 6.5) - (ids.length ? 8 : 5) * rowPos) * 10) / 10 +
+                    '%, ' +
+                    COLOR.layer1 +
+                    ')',
                 },
               },
               items.length ? items : null,
             ),
           )
         })
+        rowIndex += 1
       }
 
       const toggleColumn = (id) => {
@@ -2378,8 +2930,69 @@ window.__ModuleLoader__.load({
       const [startedMonth, setStartedMonth] = useState(compact)
       const [busy, setBusy] = useState(null)
       const [timelineFocus, setTimelineFocus] = useState('')
+      const [notice, setNotice] = useState(null)
+      const noticeTimer = useRef(null)
+      // 用户在「默认视图」里选的视图，存在 Host 侧（$DSH_HOME/workspace-insight/prefs.json）；
+      // 浏览器存储不能用：每次启动的本地端口不同，localStorage 不跨端口。
+      const [defaultTab, setDefaultTab] = useState(null)
+      const appliedDefault = useRef(false)
+      const pickedTab = useRef(false)
       const overview = useJson(DATA_PATH, true)
       const activity = useJson(ACTIVITY_PATH, startedMonth)
+
+      const flash = useCallback((message) => {
+        setNotice(message)
+        if (noticeTimer.current) clearTimeout(noticeTimer.current)
+        noticeTimer.current = setTimeout(() => setNotice(null), 4200)
+      }, [])
+      useEffect(
+        () => () => {
+          if (noticeTimer.current) clearTimeout(noticeTimer.current)
+        },
+        [],
+      )
+
+      useEffect(() => {
+        let alive = true
+        fetch(PREFS_PATH, { headers: HEADERS })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((doc) => {
+            if (!alive || !doc || typeof doc.defaultTab !== 'string') return
+            setDefaultTab(doc.defaultTab)
+          })
+          .catch(() => {
+            /* a missing prefs route keeps the built-in default */
+          })
+        return () => {
+          alive = false
+        }
+      }, [])
+
+      // 默认视图只应用一次，且不覆盖用户这次已经手动切过的标签
+      useEffect(() => {
+        if (!defaultTab || appliedDefault.current || pickedTab.current) return
+        appliedDefault.current = true
+        const target = compact && defaultTab === 'overview' ? 'timeline' : defaultTab
+        setTab(target)
+        if (target !== 'overview') setStartedMonth(true)
+      }, [defaultTab, compact])
+
+      const rememberDefault = useCallback(
+        (next) => {
+          setDefaultTab(next)
+          appliedDefault.current = true
+          pickedTab.current = true
+          fetch(PREFS_PATH, {
+            method: 'POST',
+            headers: { ...HEADERS, 'content-type': 'application/json' },
+            body: JSON.stringify({ defaultTab: next }),
+          })
+            .then((r) => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
+            .then(() => flash(t('defaultViewSaved')))
+            .catch((e) => flash(String((e && e.message) || e)))
+        },
+        [flash, t],
+      )
 
       const act = useCallback(
         async (sessionId, kind) => {
@@ -2389,26 +3002,24 @@ window.__ModuleLoader__.load({
             if (kind === 'archive') await ctx.uiWorkspace.archiveSession(sessionId, { stopActivity: true })
             else if (kind === 'unarchive') await ctx.uiWorkspace.unarchiveSession(sessionId)
             else if (kind === 'open') {
-              const layout = typeof ctx.get === 'function' ? ctx.get('layout') : undefined
-              try {
-                if (layout && typeof layout.selectPanel === 'function') layout.selectPanel('conversation')
-              } catch {
-                /* the panel may already be the conversation */
-              }
+              // openSession 成功时自己会把主区域切回对话；失败必须原样报错，不能先切面板 ——
+              // 先切面板会把用户留在「上一次选中的对话」里，看起来就像点错了会话
               ctx.uiWorkspace.openSession(sessionId)
             }
             if (kind !== 'open') overview.load(true)
           } catch (e) {
-            // surfaced by the overview panel on its next load
-            console.error('[workspace-insight] action failed:', e)
+            console.error('[workspace-insight] action failed:', kind, sessionId, e)
+            flash(kind === 'open' ? t('openFailed') : String((e && e.message) || e))
+            if (kind === 'open') overview.load(true)
           } finally {
             setBusy(null)
           }
         },
-        [ctx, overview.load],
+        [ctx, overview.load, flash, t],
       )
 
       const switchTab = useCallback((next) => {
+        pickedTab.current = true
         setTab(next)
         if (next !== 'overview') setStartedMonth(true)
       }, [])
@@ -2473,6 +3084,39 @@ window.__ModuleLoader__.load({
               h(
                 'div',
                 { style: { display: 'flex', gap: 8, alignItems: 'center' } },
+                h(
+                  'label',
+                  {
+                    style: { display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, color: COLOR.dim },
+                    title: t('defaultViewHint'),
+                  },
+                  t('defaultView'),
+                  h(
+                    'select',
+                    {
+                      value: defaultTab || 'overview',
+                      onChange: (event) => {
+                        const next = event.target.value
+                        rememberDefault(next)
+                        switchTab(next)
+                      },
+                      style: {
+                        fontSize: 11.5,
+                        padding: '3px 6px',
+                        borderRadius: 6,
+                        border: '1px solid ' + COLOR.borderStrong,
+                        background: 'transparent',
+                        color: COLOR.text,
+                        cursor: 'pointer',
+                      },
+                    },
+                    [
+                      ['overview', t('tabOverview')],
+                      ['month', t('tabMonth')],
+                      ['timeline', t('tabTimeline')],
+                    ].map(([id, label]) => h('option', { key: id, value: id }, label)),
+                  ),
+                ),
                 overview.data
                   ? h(
                       'span',
@@ -2585,6 +3229,30 @@ window.__ModuleLoader__.load({
                     })
                 : null,
         h('div', { style: { marginTop: compact ? 8 : 16, fontSize: 11, color: COLOR.dim } }, t('cachedHint')),
+        notice
+          ? h(
+              'div',
+              {
+                key: 'ws-insight-notice',
+                style: {
+                  position: 'fixed',
+                  right: 18,
+                  bottom: 18,
+                  zIndex: 1200,
+                  maxWidth: 360,
+                  padding: '9px 12px',
+                  borderRadius: 8,
+                  border: '1px solid ' + COLOR.borderStrong,
+                  background: COLOR.layer1,
+                  color: COLOR.text,
+                  fontSize: 12,
+                  lineHeight: '18px',
+                  boxShadow: '0 12px 30px rgba(0, 0, 0, 0.18)',
+                },
+              },
+              notice,
+            )
+          : null,
       )
     }
 

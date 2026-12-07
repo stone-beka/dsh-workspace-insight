@@ -35,6 +35,14 @@
   "activeWorkspaces": "Active in 7 days",
   "sleeping": "Sleeping",
   "archivedSessions": "Archived sessions",
+  "subagents": "Subagents",
+  "showSubagents": "Show subagents",
+  "hideSubagents": "Hide subagents",
+  "subagentHint": "Dispatched by the parent conversation; folded under it",
+  "openFailed": "That conversation no longer exists (deleted or archived); the list has been refreshed",
+  "defaultView": "Default view",
+  "defaultViewSaved": "Default view saved",
+  "defaultViewHint": "Which view Workspace insight opens on",
   "generatedAt": "Generated",
   "cachedHint": "Statistics are recomputed at most every 60 seconds"
 }

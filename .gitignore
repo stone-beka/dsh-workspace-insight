@@ -11,3 +11,6 @@ docs/launch/promo-cover-4x3.png
 
 # Promo project (separate project with large videos and review material)
 promo/
+
+# Local handover note: machine-specific paths, stays on this machine
+交接说明.md

@@ -18,6 +18,7 @@ export const inject = ['webServer']
 
 const ROUTE = '/workspace-insight/data'
 const ACTIVITY_ROUTE = '/workspace-insight/activity'
+const PREFS_ROUTE = '/workspace-insight/prefs'
 const TTL_MS = 60_000
 const ACTIVITY_TTL_MS = 5 * 60_000
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
@@ -40,9 +41,50 @@ function readJson(file) {
   }
 }
 
+/**
+ * Session id of one projection file.
+ *
+ * The projection cache names each file after the Session id verbatim, and the
+ * two shapes are not interchangeable: a top-level Session is `session-<uuid>`
+ * while a subagent child is a bare `<uuid>`. Prepending `session-` to the bare
+ * form fabricates an id the Session Controller has never heard of, so opening
+ * that row throws and the UI stays on whatever conversation was selected
+ * before — the "sometimes it opens the wrong conversation" report.
+ */
 function sessionIdOf(file) {
-  const base = path.basename(file, '.json')
-  return base.startsWith('session-') ? base : `session-${base}`
+  return path.basename(file, '.json')
+}
+
+/** One parent's direct children, in catalog order. Chunks are a `previous` chain. */
+function catalogChildren(doc) {
+  const head = doc?.record?.rows?.subagentCatalog?.val?.head
+  const chunks = []
+  for (let chunk = head; chunk && chunks.length < 512; chunk = chunk.previous) chunks.push(chunk)
+  const out = []
+  for (let i = chunks.length - 1; i >= 0; i--) {
+    const values = chunks[i]?.values
+    if (!Array.isArray(values)) continue
+    for (const entry of values) {
+      if (!entry || typeof entry.childId !== 'string') continue
+      out.push({
+        id: entry.childId,
+        label: typeof entry.label === 'string' ? entry.label : '',
+        mode: typeof entry.mode === 'string' ? entry.mode : '',
+        createdAt: typeof entry.childCreatedAt === 'number' ? entry.childCreatedAt : 0,
+      })
+    }
+  }
+  return out
+}
+
+/** A child Session records its own creation label; the parent link lives in its log header. */
+function subagentIdentity(record) {
+  const identity = record?.rows?.subagent?.val?.identity
+  if (!identity || typeof identity !== 'object') return null
+  const mode = typeof identity.mode === 'string' ? identity.mode : ''
+  const label = typeof identity.label === 'string' ? identity.label : ''
+  if (!mode && !label) return null
+  return { mode, label }
 }
 
 function readRegistry(home) {
@@ -85,6 +127,7 @@ function readSessions(home) {
     return { list: [], warning: 'session projection cache not found' }
   }
   const out = []
+  const catalogs = []
   for (const file of files) {
     const full = path.join(dir, file)
     const doc = readJson(full)
@@ -107,8 +150,10 @@ function readSessions(home) {
       mtime ||
       null
     const title = typeof rows.title?.val === 'string' ? rows.title.val.trim() : ''
+    const self = subagentIdentity(record)
+    const id = sessionIdOf(file)
     out.push({
-      id: sessionIdOf(file),
+      id,
       cwd: identity.cwd,
       title,
       createdAt: identity.createdAt ?? null,
@@ -118,9 +163,55 @@ function readSessions(home) {
       outputTokens: Number(totals.outputTokens) || 0,
       preset: typeof rows.agentPreset?.val === 'string' ? rows.agentPreset.val : null,
       blank: listMeta.blank === true,
+      parentId: null,
+      subagentMode: self ? self.mode : '',
+      subagentLabel: self ? self.label : '',
     })
+    const children = catalogChildren(doc)
+    if (children.length) catalogs.push({ parentId: id, children })
+  }
+
+  // Lineage comes from the parent's own catalog: a child Session's projection has
+  // no parent field (only the log header does, and reading 700 logs is the
+  // expensive path that only the daily index takes).
+  const childOf = new Map()
+  for (const { parentId, children } of catalogs) {
+    for (const child of children) {
+      if (child.id === parentId) continue
+      childOf.set(child.id, { parentId, label: child.label, mode: child.mode })
+    }
+  }
+  for (const session of out) {
+    const link = childOf.get(session.id)
+    if (!link) continue
+    session.parentId = link.parentId
+    if (!session.subagentMode) session.subagentMode = link.mode
+    if (!session.subagentLabel) session.subagentLabel = link.label
+  }
+
+  // A parent catalog can lag its children (old-format logs predate it). The daily
+  // index reads every log header, so reuse that when its cache is on disk; both
+  // views then nest the same tree.
+  const headerLinks = readLineageCache(home)
+  for (const session of out) {
+    if (session.parentId) continue
+    const parentId = headerLinks.get(session.id)
+    if (parentId && parentId !== session.id) session.parentId = parentId
   }
   return { list: out, warning: undefined }
+}
+
+/** Session id -> parent id, harvested from the daily index's cached log headers. */
+function readLineageCache(home) {
+  const out = new Map()
+  const doc = readJson(activityCachePath(home))
+  const files = doc && doc.files
+  if (!files || typeof files !== 'object') return out
+  for (const entry of Object.values(files)) {
+    if (!entry || typeof entry.id !== 'string') continue
+    if (typeof entry.parentId === 'string' && entry.parentId) out.set(entry.id, entry.parentId)
+  }
+  return out
 }
 
 function dayKey(ms) {
@@ -177,6 +268,10 @@ function buildDoc() {
   const shape = (base, list) => {
     const live = list.filter((s) => !s.archived)
     const lastAt = list.reduce((acc, s) => Math.max(acc, s.lastAt || 0), 0) || null
+    // Only children whose parent lives in this same list nest here; a child whose
+    // parent sits in another workspace stays a root row (and a root count).
+    const ids = new Set(list.map((s) => s.id))
+    const subagents = list.filter((s) => s.parentId && ids.has(s.parentId)).length
     return {
       id: base.id ?? null,
       title: base.title,
@@ -186,6 +281,10 @@ function buildDoc() {
       lastAt,
       days: lastAt ? Math.floor((now - lastAt) / DAY) : null,
       sessions: list.length,
+      // A subagent child is a conversation of its parent, not a peer: lists nest it
+      // and headline counts show the top-level conversations plus the child count.
+      rootSessions: list.length - subagents,
+      subagents,
       liveSessions: live.length,
       archivedSessions: list.length - live.length,
       turns: list.reduce((acc, s) => acc + s.turns, 0),
@@ -206,6 +305,9 @@ function buildDoc() {
           preset: s.preset,
           archived: s.archived,
           blank: s.blank,
+          parentId: s.parentId ?? null,
+          subagentLabel: s.subagentLabel || '',
+          subagentMode: s.subagentMode || '',
         })),
     }
   }
@@ -228,12 +330,15 @@ function buildDoc() {
     .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0))
 
   const all = rows.concat(unassigned)
+  const subagentSessions = sessions.filter((s) => s.parentId).length
   return {
     generatedAt: now,
     warnings,
     totals: {
       workspaces: rows.length,
       sessions: sessions.length,
+      rootSessions: sessions.length - subagentSessions,
+      subagentSessions,
       active7: rows.filter((r) => r.days !== null && r.days <= 7).length,
       sleeping: rows.filter((r) => r.days !== null && r.days > 20).length,
       archivedSessions: sessions.filter((s) => s.archived).length,
@@ -360,13 +465,13 @@ function decompressFrame(slice) {
 }
 
 function activityCachePath(home) {
-  return path.join(home, 'cache', 'workspace-insight', 'session-days.v3.json')
+  return path.join(home, 'cache', 'workspace-insight', 'session-days.v4.json')
 }
 
 function loadActivityCache(home) {
   const doc = readJson(activityCachePath(home))
-  if (doc && doc.version === 3 && doc.files && typeof doc.files === 'object') return doc
-  return { version: 3, files: {} }
+  if (doc && doc.version === 4 && doc.files && typeof doc.files === 'object') return doc
+  return { version: 4, files: {} }
 }
 
 function saveActivityCache(home, doc) {
@@ -386,6 +491,7 @@ async function buildActivity() {
   const wsByPath = new Map(workspaces.map((w) => [w.path, w]))
   const { list: sessions, warning: sessionWarning } = readSessions(home)
   const titleById = new Map(sessions.map((s) => [s.id, s.title]))
+  const metaById = new Map(sessions.map((s) => [s.id, s]))
   const cacheDoc = loadActivityCache(home)
   const files = listSessionFiles(path.join(home, 'sessions'))
   const scanCache = {}
@@ -424,9 +530,13 @@ async function buildActivity() {
       entry = {
         size: stat.size,
         mtimeMs: stat.mtimeMs,
-        id: header && typeof header.id === 'string' ? header.id : sessionIdOf(file),
+        // The session directory is named after the Session id; the file name only
+        // carries the format version.
+        id: header && typeof header.id === 'string' ? header.id : path.basename(path.dirname(file)),
         cwd: header && typeof header.cwd === 'string' ? header.cwd : null,
         createdAt: header && typeof header.createdAt === 'number' ? header.createdAt : null,
+        origin: header && header.origin === 'subagent' ? 'subagent' : '',
+        parentId: header && typeof header.parentSession === 'string' ? header.parentSession : '',
         days: scanned.days,
         title: scanned.title || '',
       }
@@ -442,13 +552,23 @@ async function buildActivity() {
       if (entry.createdAt > prev) newestByWorkspace.set(workspaceId, entry.createdAt)
     }
     if (entry.cwd && !sessionCwd.has(entry.id)) sessionCwd.set(entry.id, entry.cwd)
-    sessionDays.set(entry.id, { days: entry.days, title, workspaceId, cwd: entry.cwd || '' })
+    // The log header is the authoritative parent link; the projection catalog is
+    // the cheap one and fills in the label the header does not carry.
+    const meta = metaById.get(entry.id)
+    sessionDays.set(entry.id, {
+      days: entry.days,
+      title,
+      workspaceId,
+      cwd: entry.cwd || '',
+      parentId: entry.parentId || (meta && meta.parentId) || null,
+      subagentLabel: (meta && meta.subagentLabel) || '',
+    })
     for (const d of entry.days) daySession.push({ d, w: workspaceId, s: entry.id })
     if ((fileIndex + 1) % 40 === 0) await new Promise((resolve) => setImmediate(resolve))
   }
 
   if (reScanned > 0 || Object.keys(cacheDoc.files).length !== Object.keys(scanCache).length) {
-    saveActivityCache(home, { version: 3, files: scanCache })
+    saveActivityCache(home, { version: 4, files: scanCache })
   }
 
   const usedWorkspaces = new Set(daySession.map((r) => r.w))
@@ -458,6 +578,8 @@ async function buildActivity() {
     workspaceId: v.workspaceId,
     cwd: v.cwd,
     days: v.days,
+    parentId: v.parentId || null,
+    subagentLabel: v.subagentLabel || '',
   }))
   const warnings = [registryWarning, sessionWarning].filter(Boolean)
   if (skippedLogs > 0) {
@@ -512,27 +634,36 @@ function getActivity(force) {
   return activityCache.building
 }
 
+/**
+ * Two independent guards: the Host's own peer admission (cookie/trust policy)
+ * and a same-origin header a cross-origin page cannot set. Either admits the
+ * request; both are checked when present.
+ */
+function admitted(req, connection) {
+  if (connection && typeof connection.admit === 'function') {
+    try {
+      const admission = connection.admit(req)
+      if (admission && !('rejection' in admission)) return true
+    } catch {
+      /* fall through to the header check */
+    }
+  }
+  return req.headers['x-workspace-insight'] === '1'
+}
+
+function deny(res) {
+  res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' })
+  res.end('forbidden')
+}
+
 function serveJson(req, res, getter, connection) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, { allow: 'GET, HEAD' })
     res.end()
     return
   }
-  // Two independent guards: the Host's own peer admission (cookie/trust policy)
-  // and a same-origin header a cross-origin page cannot set. Either admits the
-  // request; both are checked when present.
-  let admitted = false
-  if (connection && typeof connection.admit === 'function') {
-    try {
-      const admission = connection.admit(req)
-      if (admission && !('rejection' in admission)) admitted = true
-    } catch {
-      admitted = false
-    }
-  }
-  if (!admitted && req.headers['x-workspace-insight'] !== '1') {
-    res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' })
-    res.end('forbidden')
+  if (!admitted(req, connection)) {
+    deny(res)
     return
   }
   const force = typeof req.url === 'string' && req.url.includes('refresh=1')
@@ -553,6 +684,101 @@ function serveJson(req, res, getter, connection) {
     })
 }
 
+// ---------------------------------------------------------------------------
+// Preferences
+//
+// Only the default view is settable. It lives next to the other per-plugin
+// directories DSH keeps at the harness home root (`$DSH_HOME/workspace-insight/`)
+// rather than in browser storage: the Web UI is served from a fresh loopback
+// port on every launch, so localStorage would not survive a restart.
+// ---------------------------------------------------------------------------
+
+const DEFAULT_TAB = 'overview'
+const TABS = new Set(['overview', 'month', 'timeline'])
+
+function prefsPath(home) {
+  return path.join(home, 'workspace-insight', 'prefs.json')
+}
+
+function normalizePrefs(doc) {
+  const tab = doc && typeof doc.defaultTab === 'string' ? doc.defaultTab : ''
+  return { defaultTab: TABS.has(tab) ? tab : DEFAULT_TAB }
+}
+
+function readPrefs(home) {
+  return normalizePrefs(readJson(prefsPath(home)))
+}
+
+function writePrefs(home, doc) {
+  const file = prefsPath(home)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const tmp = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(doc, null, 2))
+  fs.renameSync(tmp, file)
+  return doc
+}
+
+function readJsonBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0
+    const chunks = []
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > limit) {
+        reject(new Error('request body too large'))
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'))
+      } catch {
+        reject(new Error('request body is not JSON'))
+      }
+    })
+    req.on('error', reject)
+  })
+}
+
+function servePrefs(req, res, connection) {
+  if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'POST') {
+    res.writeHead(405, { allow: 'GET, HEAD, POST' })
+    res.end()
+    return
+  }
+  if (!admitted(req, connection)) {
+    deny(res)
+    return
+  }
+  const home = homeDir()
+  const send = (doc) => {
+    const body = JSON.stringify(doc)
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+    if (req.method === 'HEAD') res.end()
+    else res.end(body)
+  }
+  if (req.method !== 'POST') {
+    send(readPrefs(home))
+    return
+  }
+  readJsonBody(req, 4096)
+    .then((body) => {
+      const tab = body && typeof body.defaultTab === 'string' ? body.defaultTab : ''
+      if (!TABS.has(tab)) {
+        res.writeHead(400, { 'content-type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ error: 'defaultTab must be one of overview, month, timeline' }))
+        return
+      }
+      send(writePrefs(home, { defaultTab: tab }))
+    })
+    .catch((error) => {
+      res.writeHead(400, { 'content-type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify({ error: String(error && error.message ? error.message : error) }))
+    })
+}
+
 
 export function apply(ctx) {
   const connection = typeof ctx.get === 'function' ? ctx.get('connection') : undefined
@@ -566,8 +792,14 @@ export function apply(ctx) {
     path: ACTIVITY_ROUTE,
     handler: (req, res) => serveJson(req, res, (force) => getActivity(force), connection),
   }
+  const prefsRoute = {
+    kind: 'exact',
+    path: PREFS_ROUTE,
+    handler: (req, res) => servePrefs(req, res, connection),
+  }
   ctx.effect(() => ctx.webServer.register(route), 'workspace-insight: data route')
   ctx.effect(() => ctx.webServer.register(activityRoute), 'workspace-insight: activity route')
+  ctx.effect(() => ctx.webServer.register(prefsRoute), 'workspace-insight: prefs route')
   ctx.effect(
     () => () => {
       cache = { at: 0, doc: null }
