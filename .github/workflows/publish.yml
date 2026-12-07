@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: read
+  # npm trusted publishing (OIDC): the job exchanges this identity for a
+  # short-lived publish credential, so no long-lived NPM_TOKEN is needed.
   id-token: write
 
 jobs:
@@ -15,25 +17,31 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # Node 24 ships npm 11, which is the first line that understands
+      # `npm publish --provenance` through GitHub OIDC (trusted publishing).
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           registry-url: https://registry.npmjs.org
-      - name: Check NPM_TOKEN
-        id: guard
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Verify manifest and tag
         run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "NPM_TOKEN secret is not configured; skipping publish."
-            echo "skip=1" >> "$GITHUB_OUTPUT"
-          else
-            echo "skip=0" >> "$GITHUB_OUTPUT"
+          node -e "const j=require('./package.json'); if(!j.name||!j.version) process.exit(1)"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            tag="${GITHUB_REF_NAME#v}"
+            version="$(node -p "require('./package.json').version")"
+            if [ "$tag" != "$version" ]; then
+              echo "tag v$tag does not match package.json version $version" >&2
+              exit 1
+            fi
           fi
-      - name: Verify manifest
-        run: node -e "const j=require('./package.json'); if(!j.name||!j.version) process.exit(1)"
+
+      # Requires a trusted publisher configured on npmjs.com for this package
+      # (owner stone-beka, repo dsh-workspace-insight, workflow publish.yml).
+      # With it configured, npm exchanges the OIDC token automatically and
+      # NPM_TOKEN can stay unset.
       - name: Publish
-        if: steps.guard.outputs.skip != '1'
         run: npm publish --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
