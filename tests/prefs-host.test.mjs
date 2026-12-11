@@ -56,6 +56,10 @@ check('GET default', r.status === 200 && r.body.defaultTab === 'overview', JSON.
 // 2) POST a valid tab
 r = await call('POST', { defaultTab: 'month' })
 check('POST accepted', r.status === 200 && r.body.defaultTab === 'month')
+r = await call('POST', { defaultTab: 'day' })
+check('POST accepts the day tab', r.status === 200 && r.body.defaultTab === 'day')
+r = await call('POST', { defaultTab: 'month' })
+check('POST switches back to month', r.status === 200 && r.body.defaultTab === 'month')
 const file = path.join(home, 'workspace-insight', 'prefs.json')
 check('file written', fs.existsSync(file), file)
 check('file content', JSON.parse(fs.readFileSync(file, 'utf8')).defaultTab === 'month')

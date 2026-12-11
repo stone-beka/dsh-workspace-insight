@@ -556,13 +556,13 @@ function decompressFrame(slice) {
 }
 
 function activityCachePath(home) {
-  return path.join(home, 'cache', 'workspace-insight', 'session-days.v4.json')
+  return path.join(home, 'cache', 'workspace-insight', 'session-days.v5.json')
 }
 
 function loadActivityCache(home) {
   const doc = readJson(activityCachePath(home))
-  if (doc && doc.version === 4 && doc.files && typeof doc.files === 'object') return doc
-  return { version: 4, files: {} }
+  if (doc && doc.version === 5 && doc.files && typeof doc.files === 'object') return doc
+  return { version: 5, files: {} }
 }
 
 function saveActivityCache(home, doc) {
@@ -630,6 +630,7 @@ async function buildActivity() {
         parentId: header && typeof header.parentSession === 'string' ? header.parentSession : '',
         days: scanned.days,
         title: scanned.title || '',
+        turns: scanned.turns || {},
       }
       reScanned++
     }
@@ -653,13 +654,14 @@ async function buildActivity() {
       cwd: entry.cwd || '',
       parentId: entry.parentId || (meta && meta.parentId) || null,
       subagentLabel: (meta && meta.subagentLabel) || '',
+      turns: entry.turns || {},
     })
     for (const d of entry.days) daySession.push({ d, w: workspaceId, s: entry.id })
     if ((fileIndex + 1) % 40 === 0) await new Promise((resolve) => setImmediate(resolve))
   }
 
   if (reScanned > 0 || Object.keys(cacheDoc.files).length !== Object.keys(scanCache).length) {
-    saveActivityCache(home, { version: 4, files: scanCache })
+    saveActivityCache(home, { version: 5, files: scanCache })
   }
 
   const usedWorkspaces = new Set(daySession.map((r) => r.w))
@@ -671,6 +673,7 @@ async function buildActivity() {
     days: v.days,
     parentId: v.parentId || null,
     subagentLabel: v.subagentLabel || '',
+    turns: v.turns || {},
   }))
   const warnings = [registryWarning, sessionWarning].filter(Boolean)
   if (skippedLogs > 0) {
@@ -785,7 +788,7 @@ function serveJson(req, res, getter, connection) {
 // ---------------------------------------------------------------------------
 
 const DEFAULT_TAB = 'overview'
-const TABS = new Set(['overview', 'month', 'timeline'])
+const TABS = new Set(['overview', 'month', 'timeline', 'day'])
 
 function prefsPath(home) {
   return path.join(home, 'workspace-insight', 'prefs.json')
