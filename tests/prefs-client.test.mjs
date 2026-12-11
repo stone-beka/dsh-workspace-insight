@@ -169,9 +169,9 @@ const activeTab = (tree) => {
 const tree = await settle()
 check('prefs endpoint was read', calls.some((c) => c.url === '/workspace-insight/prefs' && c.method === 'GET'))
 
-// Settings mode tab order: overview, month, timeline
+// Settings mode tab order: overview, month, timeline, day
 const first = activeTab(tree)
-check('three tabs rendered', first.count === 3, String(first.count))
+check('four tabs rendered', first.count === 4, String(first.count))
 check('month tab is active from prefs', first.active === 1, JSON.stringify(first))
 check('overview tab is not active', first.on === 1)
 
@@ -198,7 +198,7 @@ stores.clear()
 prefsDoc.defaultTab = 'overview'
 const compactTree = await settle(14, 'sidebar')
 const compact = activeTab(compactTree)
-check('compact renders two tabs', compact.count === 2, String(compact.count))
+check('compact renders three tabs', compact.count === 3, String(compact.count))
 check('overview default falls back to timeline', compact.active === 1, JSON.stringify(compact))
 
 console.log(fail === 0 ? 'ALL PASS' : `${fail} FAILED`)

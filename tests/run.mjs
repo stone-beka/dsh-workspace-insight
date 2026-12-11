@@ -19,6 +19,10 @@ const suites = [
   ['month + timeline', 'monthview.test.mjs'],
   ['host prefs route', 'prefs-host.test.mjs'],
   ['default view', 'prefs-client.test.mjs'],
+  ['turns scanner', 'turns-scan.test.mjs'],
+  ['activity turns', 'activity-turns.test.mjs'],
+  ['day helpers', 'day-helpers.test.mjs'],
+  ['day view', 'dayview.test.mjs'],
 ]
 
 let failed = 0

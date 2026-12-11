@@ -132,6 +132,21 @@ window.__ModuleLoader__.load({
       copied: '已复制',
       close: '关闭',
       yes: '是',
+      tabDay: '日回顾',
+      prevDay: '前一天',
+      nextDay: '后一天',
+      showAllWs: '显示全部工作区',
+      dayConversations: '对话（顶层）',
+      dayTurns: '轮次',
+      dayWorkspaces: '工作区',
+      dayActiveTime: '活跃时长',
+      dayEmpty: '这一天没有对话活动。',
+      dayListTitle: '当天轮次',
+      dayTurnsUnit: '轮',
+      dayConvUnit: '对话',
+      providerHint: '颜色 = provider（渠道）；本地拿不到你在服务商那里给 Key 起的名字',
+      unknownProvider: '渠道未知',
+      noPrompt: '（这一轮没有记录到用户提问）',
     }
     const EN = {
       nav: 'Workspace insight',
@@ -243,6 +258,21 @@ window.__ModuleLoader__.load({
       copied: 'Copied',
       close: 'Close',
       yes: 'Yes',
+      tabDay: 'Day',
+      prevDay: 'Previous day',
+      nextDay: 'Next day',
+      showAllWs: 'Show all workspaces',
+      dayConversations: 'Conversations',
+      dayTurns: 'Turns',
+      dayWorkspaces: 'Workspaces',
+      dayActiveTime: 'Active time',
+      dayEmpty: 'No conversations on this day.',
+      dayListTitle: 'Turns this day',
+      dayTurnsUnit: 'turns',
+      dayConvUnit: 'conversations',
+      providerHint: 'Colour = provider; local data has no key name',
+      unknownProvider: 'Unknown provider',
+      noPrompt: '(no prompt recorded)',
     }
 
     const COLOR = {
@@ -3018,6 +3048,260 @@ window.__ModuleLoader__.load({
       )
     }
 
+    const DAY_H = 960
+
+    /**
+     * 日回顾：左侧纵向 0–24 点，第一行工作区表头，列内每一轮画一段。
+     * 段高 = 真实时长；段上竖排提问前几个字（高度不够就不写）。
+     */
+    function DayView({ activity, t, act, busy, compact, initialDay }) {
+      const [day, setDay] = useState(initialDay || dayKeyOf(new Date()))
+      const [showAll, setShowAll] = useState(false)
+      const [peek, setPeek] = useState(null)
+      const model = useMemo(() => dayColumns(activity, day, { showAll }, t), [activity, day, showAll, t])
+      const height = compact ? 520 : DAY_H
+      const pct = (min) => (min / 1440) * 100
+      const now = new Date()
+      const nowMin = now.getHours() * 60 + now.getMinutes()
+      const shiftDay = (delta) => {
+        const d = parseDay(day)
+        d.setDate(d.getDate() + delta)
+        setDay(dayKeyOf(d))
+      }
+
+      const head = h(
+        'div',
+        { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+        h('button', { style: btnStyle(true), onClick: () => shiftDay(-1), title: t('prevDay') }, '‹'),
+        h('button', { style: btnStyle(true), onClick: () => setDay(dayKeyOf(new Date())) }, t('today')),
+        h('button', { style: btnStyle(true), onClick: () => shiftDay(1), title: t('nextDay') }, '›'),
+        h('input', {
+          type: 'date',
+          value: day,
+          onChange: (event) => {
+            if (event.target.value) setDay(event.target.value)
+          },
+          style: {
+            fontSize: 12,
+            padding: '3px 6px',
+            borderRadius: 6,
+            border: '1px solid ' + COLOR.borderStrong,
+            background: 'transparent',
+            color: COLOR.text,
+          },
+        }),
+        h(
+          'label',
+          { style: { marginLeft: 'auto', fontSize: 11.5, color: COLOR.dim, display: 'inline-flex', gap: 6, alignItems: 'center' } },
+          t('showAllWs'),
+          h('input', { type: 'checkbox', checked: showAll, onChange: (event) => setShowAll(event.target.checked) }),
+        ),
+      )
+
+      const activeMinutes = model.columns.reduce(
+        (sum, col) => sum + col.turns.reduce((acc, turn) => acc + Math.max(0, turn.b - turn.a), 0),
+        0,
+      )
+      const providers = [...new Set(model.columns.flatMap((col) => col.turns.map((turn) => turn.provider || '')))]
+      const cards = h(
+        'div',
+        { style: { display: 'flex', gap: 10, marginTop: 12, flexWrap: 'wrap' } },
+        h(StatCard, { label: t('dayConversations'), value: model.totals.conversations }),
+        h(StatCard, { label: t('dayTurns'), value: model.totals.turns }),
+        h(StatCard, { label: t('dayWorkspaces'), value: model.totals.workspaces }),
+        h(StatCard, { label: t('dayActiveTime'), value: Math.floor(activeMinutes / 60) + 'h ' + (activeMinutes % 60) + 'm' }),
+      )
+
+      const legend = h(
+        'div',
+        { style: { display: 'flex', gap: 14, marginTop: 10, fontSize: 11.5, color: COLOR.dim, flexWrap: 'wrap' } },
+        providers.map((provider) =>
+          h(
+            'span',
+            { key: provider || 'unknown' },
+            h('span', {
+              style: { display: 'inline-block', width: 9, height: 9, borderRadius: 2, background: providerColor(provider), marginRight: 5 },
+            }),
+            provider || t('unknownProvider'),
+          ),
+        ),
+        h('span', { style: { color: COLOR.dim } }, t('providerHint')),
+      )
+
+      const axis = h(
+        'div',
+        { style: { width: 54, flex: 'none', borderRight: '1px solid ' + COLOR.border, position: 'relative', background: COLOR.layer1 } },
+        [0, 3, 6, 9, 12, 15, 18, 21, 24].map((hh) =>
+          h(
+            'div',
+            {
+              key: hh,
+              style: {
+                position: 'absolute',
+                top: (hh / 24) * height,
+                right: 8,
+                transform: hh === 24 ? 'translateY(-100%)' : 'none',
+                fontSize: 10,
+                color: COLOR.dim,
+              },
+            },
+            pad2(hh) + ':00',
+          ),
+        ),
+      )
+
+      const grid = h(
+        'div',
+        { style: { flex: 1, display: 'flex', position: 'relative' } },
+        model.columns.map((col) =>
+          h(
+            'div',
+            {
+              key: col.id,
+              style: {
+                flex: 1,
+                minWidth: 72,
+                position: 'relative',
+                borderRight: '1px solid ' + COLOR.border,
+                background: 'color-mix(in srgb, ' + col.color + ' 5%, transparent)',
+              },
+            },
+            col.turns.map((turn, index) => {
+              const segH = Math.max(2, ((turn.b - turn.a) / 1440) * height)
+              const lanes = col.laneCount || 1
+              const width = (100 - 8) / lanes
+              const chars = labelChars(segH)
+              const label = chars > 0 ? turn.prompt.slice(0, chars) + (chars < turn.prompt.length ? '…' : '') : ''
+              return h(
+                'div',
+                {
+                  key: index,
+                  'data-seg': '1',
+                  title: minuteLabel(turn.a) + '–' + minuteLabel(turn.b) + ' ' + turn.prompt,
+                  onClick: () => act(turn.convId, 'open'),
+                  onMouseEnter: () => setPeek(turn),
+                  onMouseLeave: () => setPeek(null),
+                  style: {
+                    position: 'absolute',
+                    top: pct(turn.a) + '%',
+                    height: segH,
+                    left: 4 + width * turn.lane + '%',
+                    width: width - 1 + '%',
+                    borderRadius: 3,
+                    background: providerColor(turn.provider),
+                    opacity: turn.lane === 2 ? 0.7 : 1,
+                    overflow: 'hidden',
+                    cursor: 'pointer',
+                  },
+                },
+                label
+                  ? h(
+                      'div',
+                      { style: { writingMode: 'vertical-rl', fontSize: 10, lineHeight: 1, color: '#fff', padding: '2px 0' } },
+                      label,
+                    )
+                  : null,
+              )
+            }),
+          ),
+        ),
+        day === dayKeyOf(new Date())
+          ? h('div', {
+              key: 'now',
+              style: { position: 'absolute', left: 0, right: 0, top: pct(nowMin) + '%', height: 1, background: '#ef4444', zIndex: 3 },
+            })
+          : null,
+      )
+
+      const rows = model.columns
+        .flatMap((col) => col.turns.map((turn) => ({ ...turn, ws: col.title })))
+        .sort((x, y) => x.a - y.a)
+      const list = h(
+        'div',
+        { style: { marginTop: 12, borderTop: '1px solid ' + COLOR.border, paddingTop: 10 } },
+        h('div', { style: { fontSize: 12, fontWeight: 600, marginBottom: 6 } }, t('dayListTitle')),
+        rows.slice(0, 50).map((row, index) =>
+          h(
+            'div',
+            {
+              key: row.convId + '-' + index,
+              onClick: () => act(row.convId, 'open'),
+              style: {
+                display: 'flex',
+                gap: 10,
+                padding: '4px 0',
+                fontSize: 11.5,
+                cursor: 'pointer',
+                borderBottom: '1px solid ' + COLOR.border,
+              },
+            },
+            h('span', { style: { flex: 'none', width: 84, color: COLOR.dim } }, minuteLabel(row.a) + '–' + minuteLabel(row.b)),
+            h(
+              'span',
+              { style: { flex: 'none', width: 116, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+              row.ws,
+            ),
+            h('span', { style: { flex: 1, color: COLOR.text } }, row.prompt || t('noPrompt')),
+          ),
+        ),
+      )
+
+      const chart = h(
+        'div',
+        { style: { marginTop: 12, border: '1px solid ' + COLOR.border, borderRadius: 10, overflow: 'hidden', background: COLOR.layer1 } },
+        h(
+          'div',
+          { style: { display: 'flex', borderBottom: '1px solid ' + COLOR.border } },
+          h('div', { style: { width: 54, flex: 'none' } }),
+          model.columns.map((col) =>
+            h(
+              'div',
+              { key: col.id, style: { flex: 1, minWidth: 72, padding: '7px 8px', borderRight: '1px solid ' + COLOR.border } },
+              h(
+                'div',
+                { style: { fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } },
+                col.title,
+              ),
+              h(
+                'div',
+                { style: { fontSize: 10.5, color: COLOR.dim, marginTop: 2 } },
+                col.turns.length + ' ' + t('dayTurnsUnit') + ' / ' + new Set(col.turns.map((x) => x.convId)).size + ' ' + t('dayConvUnit'),
+              ),
+            ),
+          ),
+        ),
+        h('div', { style: { display: 'flex', height, overflowY: 'auto', position: 'relative' } }, axis, grid),
+      )
+
+      const empty = model.totals.turns === 0
+      return h(
+        'div',
+        null,
+        head,
+        empty ? h('div', { style: { padding: 28, color: COLOR.dim } }, t('dayEmpty')) : null,
+        empty ? null : cards,
+        empty ? null : legend,
+        empty ? null : chart,
+        empty ? null : list,
+        peek
+          ? h(
+              'div',
+              {
+                style: {
+                  marginTop: 8,
+                  padding: '8px 10px',
+                  border: '1px solid ' + COLOR.borderStrong,
+                  borderRadius: 8,
+                  fontSize: 11.5,
+                  color: COLOR.text,
+                },
+              },
+              peek.prompt + ' · ' + minuteLabel(peek.a) + '–' + minuteLabel(peek.b) + ' · ' + (peek.provider || t('unknownProvider')) + ' / ' + peek.model,
+            )
+          : null,
+      )
+    }
+
     function App(props) {
       const ctx = App._ctx
       const t = App._t
@@ -3127,11 +3411,13 @@ window.__ModuleLoader__.load({
         ? [
             ['month', t('tabMonth')],
             ['timeline', t('tabTimeline')],
+            ['day', t('tabDay')],
           ]
         : [
             ['overview', t('tabOverview')],
             ['month', t('tabMonth')],
             ['timeline', t('tabTimeline')],
+            ['day', t('tabDay')],
           ]
 
       const rootStyle = {
@@ -3211,6 +3497,7 @@ window.__ModuleLoader__.load({
                       ['overview', t('tabOverview')],
                       ['month', t('tabMonth')],
                       ['timeline', t('tabTimeline')],
+                      ['day', t('tabDay')],
                     ].map(([id, label]) => h('option', { key: id, value: id }, label)),
                   ),
                 ),
@@ -3304,26 +3591,28 @@ window.__ModuleLoader__.load({
                   h('button', { onClick: () => activity.load(true), style: { ...btnStyle(true), marginLeft: 12 } }, t('refresh')),
                 )
               : activity.data
-                ? tab === 'timeline'
-                  ? h(Timeline, {
-                      activity: activity.data,
-                      t,
-                      act,
-                      busy,
-                      compact,
-                      focusWs: timelineFocus,
-                      onClearFocus: () => setTimelineFocus(''),
-                    })
-                  : h(MonthView, {
-                      activity: activity.data,
-                      t,
-                      act,
-                      busy,
-                      goTimeline: (wsId) => {
-                        setTimelineFocus(wsId)
-                        switchTab('timeline')
-                      },
-                    })
+                ? tab === 'day'
+                  ? h(DayView, { activity: activity.data, t, act, busy, compact })
+                  : tab === 'timeline'
+                    ? h(Timeline, {
+                        activity: activity.data,
+                        t,
+                        act,
+                        busy,
+                        compact,
+                        focusWs: timelineFocus,
+                        onClearFocus: () => setTimelineFocus(''),
+                      })
+                    : h(MonthView, {
+                        activity: activity.data,
+                        t,
+                        act,
+                        busy,
+                        goTimeline: (wsId) => {
+                          setTimelineFocus(wsId)
+                          switchTab('timeline')
+                        },
+                      })
                 : null,
         h('div', { style: { marginTop: compact ? 8 : 16, fontSize: 11, color: COLOR.dim } }, t('cachedHint')),
         notice
