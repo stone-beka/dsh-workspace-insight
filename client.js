@@ -406,6 +406,103 @@ window.__ModuleLoader__.load({
       }
     }
 
+    // ------------------------------------------------------------------
+    // 日回顾：provider 固定色、时间标签、车道、列整形
+    // ------------------------------------------------------------------
+
+    function providerColor(provider) {
+      if (!provider) return '#9ca3af'
+      let sum = 0
+      for (let i = 0; i < provider.length; i++) sum = (sum * 31 + provider.charCodeAt(i)) >>> 0
+      return 'hsl(' + (sum % 360) + ', 62%, 55%)'
+    }
+
+    function minuteLabel(min) {
+      return pad2(Math.floor(min / 60)) + ':' + pad2(min % 60)
+    }
+
+    function labelChars(heightPx) {
+      return Math.max(0, Math.floor((heightPx - 6) / 11))
+    }
+
+    /** 同一工作区的并行轮次分道：最多 3 道，第 4 条起并入最右道。 */
+    function assignLanes(turns) {
+      const sorted = [...turns].sort((x, y) => x.a - y.a || x.b - y.b)
+      const ends = []
+      const items = sorted.map((turn) => {
+        let lane = 0
+        while (lane < ends.length && ends[lane] > turn.a) lane++
+        if (lane > 2) lane = 2
+        ends[lane] = turn.b
+        return { ...turn, lane }
+      })
+      return { items, laneCount: Math.max(1, Math.min(3, ends.length)) }
+    }
+
+    /**
+     * 日回顾的数据整形：列 = 当天有活动的工作区，列内 = 顶层对话的轮次。
+     * 子代理轮次丢弃（父轮的 turn/end 已经覆盖）；工作区顺序按当天首次提问。
+     */
+    function dayColumns(activity, day, opts = {}, t = (k) => k) {
+      const sessions = activity.sessions || []
+      const root = rootResolver(sessions)
+      const wsTitle = new Map((activity.workspaces || []).map((w) => [w.id, w.title]))
+      const colors = columnColorsFor(
+        activity,
+        Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10))),
+      )
+      const byWs = new Map()
+      const conversations = new Set()
+      let turnTotal = 0
+
+      for (const session of sessions) {
+        const turns = session.turns && session.turns[day]
+        if (!turns || turns.length === 0) continue
+        if (root(session.id) !== session.id) continue // 子代理不单独成段
+        const wsId = session.workspaceId || '__unassigned__'
+        let bucket = byWs.get(wsId)
+        if (!bucket) {
+          bucket = {
+            id: wsId,
+            title: wsTitle.get(wsId) || (wsId === '__unassigned__' ? t('unassigned') : wsId),
+            color: colors.get(wsId) || '#94a3b8',
+            turns: [],
+          }
+          byWs.set(wsId, bucket)
+        }
+        for (const [a, b, provider, model, prompt, variants] of turns) {
+          bucket.turns.push({
+            a,
+            b,
+            provider,
+            model,
+            prompt,
+            convId: session.id,
+            convTitle: session.title || session.id,
+            variants: variants || 0,
+          })
+          conversations.add(session.id)
+          turnTotal += 1
+        }
+      }
+
+      const columns = [...byWs.values()]
+        .map((col) => {
+          const { items, laneCount } = assignLanes(col.turns)
+          return { ...col, turns: items, laneCount }
+        })
+        .sort((x, y) => (x.turns[0]?.a ?? 9999) - (y.turns[0]?.a ?? 9999) || String(x.title).localeCompare(String(y.title)))
+
+      if (opts.showAll) {
+        for (const w of activity.workspaces || []) {
+          if (byWs.has(w.id)) continue
+          columns.push({ id: w.id, title: w.title, color: colors.get(w.id) || '#94a3b8', turns: [], laneCount: 1 })
+        }
+      }
+
+      return { columns, totals: { turns: turnTotal, conversations: conversations.size, workspaces: byWs.size } }
+    }
+
     function useJson(url, enabled) {
       const [state, setState] = useState({ loading: false, error: null, data: null })
       const load = useCallback(
