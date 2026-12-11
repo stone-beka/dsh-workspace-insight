@@ -377,6 +377,35 @@ function localDay(ms) {
   return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate())
 }
 
+const MAX_TURNS_PER_DAY = 300
+
+function localMinutes(ms) {
+  const d = new Date(ms)
+  return d.getHours() * 60 + d.getMinutes()
+}
+
+/**
+ * Only a real user turn carries a prompt: one prompt emits 5-6 `user/message`
+ * events because instructions / runtime context / skill catalogs are injected
+ * through the same channel. `data.source.kind === 'user'` is the discriminator.
+ */
+function promptOf(line) {
+  let doc
+  try {
+    doc = JSON.parse(line)
+  } catch {
+    return ''
+  }
+  const data = doc && doc.data
+  if (!data || !data.source || data.source.kind !== 'user') return ''
+  const parts = Array.isArray(data.content) ? data.content : []
+  const text = parts
+    .filter((part) => part && part.type === 'text' && typeof part.text === 'string')
+    .map((part) => part.text)
+    .join(' ')
+  return text.replace(/\s+/g, ' ').trim().slice(0, 80)
+}
+
 function listSessionFiles(root) {
   const out = []
   const stack = [root]
@@ -406,8 +435,33 @@ function scanSessionFile(buf) {
   }
   const days = new Set()
   const errors = []
+  const turnsByDay = {}
   let header
   let title
+  let open = null
+  let maxTime = 0
+
+  const closeTurn = (endMs) => {
+    if (!open) return
+    const startDay = localDay(open.startMs)
+    const end = Math.max(open.startMs, endMs || open.lastMs || open.startMs)
+    const endDay = localDay(end)
+    const startMin = localMinutes(open.startMs)
+    const endMin = endDay === startDay ? Math.max(startMin, localMinutes(end)) : 1440
+    const list = turnsByDay[startDay] || (turnsByDay[startDay] = [])
+    if (list.length < MAX_TURNS_PER_DAY) {
+      list.push([
+        startMin,
+        Math.min(1440, endMin),
+        open.provider || '',
+        open.model || '',
+        open.prompt || '',
+        open.variants.size,
+      ])
+    }
+    open = null
+  }
+
   for (let k = 0; k < offsets.length; k++) {
     const start = offsets[k]
     let decoded
@@ -424,7 +478,43 @@ function scanSessionFile(buf) {
     }
     if (decoded === undefined) continue
     const text = decoded
-    for (const m of text.matchAll(/"time"\s*:\s*(\d{13})/g)) days.add(localDay(Number(m[1])))
+    for (const m of text.matchAll(/"time"\s*:\s*(\d{13})/g)) {
+      const t = Number(m[1])
+      days.add(localDay(t))
+      if (t > maxTime) maxTime = t
+    }
+    for (const line of text.split('\n')) {
+      if (!line || line.indexOf('"type":"') === -1) continue
+      const tm = /"time":(\d{13})/.exec(line)
+      const time = tm ? Number(tm[1]) : 0
+      const typeMatch = /"type":"([^"]+)"/.exec(line)
+      const kind = typeMatch ? typeMatch[1] : ''
+      if (kind === 'turn/start') {
+        closeTurn(0)
+        open = { startMs: time, lastMs: time, prompt: '', provider: '', model: '', variants: new Set() }
+        continue
+      }
+      if (open && time > open.lastMs) open.lastMs = time
+      if (kind === 'turn/end') {
+        closeTurn(time)
+      } else if (kind === 'user/message') {
+        if (open && !open.prompt) {
+          const prompt = promptOf(line)
+          if (prompt) open.prompt = prompt
+        }
+      } else if (kind === 'request/header') {
+        if (open) {
+          const m = /"config":\{"provider":"([^"]+)","model":"([^"]+)"/.exec(line)
+          if (m) {
+            open.variants.add(m[1] + '|' + m[2])
+            if (!open.provider) {
+              open.provider = m[1]
+              open.model = m[2]
+            }
+          }
+        }
+      }
+    }
     if (!title && text.indexOf('"type":"session/title"') !== -1) {
       const tm = /"title"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(text)
       if (tm) {
@@ -446,7 +536,8 @@ function scanSessionFile(buf) {
       }
     }
   }
-  return { header, days: [...days].sort(), title: title || '', errors }
+  closeTurn(maxTime)
+  return { header, days: [...days].sort(), title: title || '', errors, turns: turnsByDay }
 }
 
 let zstdDecompress = null

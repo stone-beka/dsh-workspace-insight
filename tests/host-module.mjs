@@ -17,7 +17,7 @@ export async function hostModule() {
   const file = path.join(dir, 'index.mjs')
   fs.writeFileSync(
     file,
-    source + '\nexport { buildDoc, buildActivity, readSessions, servePrefs, readPrefs, writePrefs }\n',
+    source + '\nexport { buildDoc, buildActivity, readSessions, servePrefs, readPrefs, writePrefs, scanSessionFile }\n',
   )
   cached = pathToFileURL(file).href
   return cached
