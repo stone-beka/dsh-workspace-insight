@@ -440,6 +440,8 @@ function scanSessionFile(buf) {
   let title
   let open = null
   let maxTime = 0
+  let lastProvider = ''
+  let lastModel = ''
 
   const closeTurn = (endMs) => {
     if (!open) return
@@ -450,11 +452,13 @@ function scanSessionFile(buf) {
     const endMin = endDay === startDay ? Math.max(startMin, localMinutes(end)) : 1440
     const list = turnsByDay[startDay] || (turnsByDay[startDay] = [])
     if (list.length < MAX_TURNS_PER_DAY) {
+      // request/header is only logged when the request config changes, so a turn
+      // without one inherits the last seen provider/model of the session.
       list.push([
         startMin,
         Math.min(1440, endMin),
-        open.provider || '',
-        open.model || '',
+        open.provider || lastProvider,
+        open.model || lastModel,
         open.prompt || '',
         open.variants.size,
       ])
@@ -503,9 +507,11 @@ function scanSessionFile(buf) {
           if (prompt) open.prompt = prompt
         }
       } else if (kind === 'request/header') {
-        if (open) {
-          const m = /"config":\{"provider":"([^"]+)","model":"([^"]+)"/.exec(line)
-          if (m) {
+        const m = /"config":\{"provider":"([^"]+)","model":"([^"]+)"/.exec(line)
+        if (m) {
+          lastProvider = m[1]
+          lastModel = m[2]
+          if (open) {
             open.variants.add(m[1] + '|' + m[2])
             if (!open.provider) {
               open.provider = m[1]

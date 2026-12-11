@@ -25,10 +25,10 @@ const lines = [
   ev('request/header', at(9, 12), { data: { header: { config: { provider: 'opencode-go', model: 'deepseek-v4.1-flash' } } } }),
   ev('assistant/message', at(9, 20), { data: {} }),
   ev('turn/end', at(9, 40)),
-  // turn 2: 10:05 -> no turn/end, falls back to the last event (10:22)
+  // turn 2: 10:05 -> no turn/end, falls back to the last event (10:22);
+  // no request/header either, so it inherits turn 1's provider/model.
   ev('turn/start', at(10, 5)),
   ev('user/message', at(10, 5), { data: { source: { kind: 'user' }, content: [{ type: 'text', text: '再看一下时间轴的配色' }] } }),
-  ev('request/header', at(10, 6), { data: { header: { config: { provider: 'opencode', model: 'glm-5.3-flash' } } } }),
   ev('tool/call', at(10, 22), { data: {} }),
   // turn 3: 23:50 -> next day 00:20, must clip at 24:00
   ev('turn/start', at(23, 50)),
@@ -47,6 +47,7 @@ check('turn 1 window', d1[0] && d1[0][0] === 552 && d1[0][1] === 580, JSON.strin
 check('turn 1 provider/model', d1[0] && d1[0][2] === 'opencode-go' && d1[0][3] === 'deepseek-v4.1-flash')
 check('system injection is not the prompt', d1[0] && d1[0][4] === '把月视图的计数改成顶层对话', d1[0] && d1[0][4])
 check('turn 2 falls back to last event', d1[1] && d1[1][1] === 622, JSON.stringify(d1[1]))
+check('turn 2 inherits the session provider', d1[1] && d1[1][2] === 'opencode-go' && d1[1][3] === 'deepseek-v4.1-flash', JSON.stringify(d1[1]))
 check('cross-midnight clipped at 1440', d1[2] && d1[2][0] === 1430 && d1[2][1] === 1440, JSON.stringify(d1[2]))
 check('nothing spills into the next day', d2.length === 0, JSON.stringify(d2))
 
