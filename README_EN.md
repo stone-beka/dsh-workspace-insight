@@ -44,16 +44,29 @@ A calendar where each day cell is split **proportionally** by each workspace's s
 
 Rows are calendar days (continuous — no skipped days), columns are workspaces (fixed color, grouped by recency band ≤7 / 8–14 / 15–21 / 21+ days, sorted by newest session inside a band). Weekly boundaries are dashed, month starts are solid. Each cell lists that day's conversations; hover shows the full title, click opens the session. `Show all` expands every conversation, `Columns n/40` hides columns, zoom is continuous (Ctrl/Cmd + wheel), wheel scrolls, drag pans.
 
+### Day
+
+Answers one question: **"which workspaces and which APIs did I use yesterday, and why did I open those turns?"**
+
+- The vertical axis is a local 0–24 h day (time axis on the left); the first row is one column per workspace, each tinted with that workspace's identity colour (same language as the month view's column tint). No colour block in the header.
+- **One band per turn**: from the prompt to the end of that turn (`turn/start` → `turn/end`), height proportional to real duration. Gaps stay empty, so lunch is not drawn as work.
+- **Colour = provider**; the vertical label is the first few characters of the prompt (short turns show none — hover for the full text). A mid-turn model switch splits the band by time.
+- Parallel turns in one workspace get up to three lanes, further ones are merged.
+- Header: previous / today / next day / date picker, summary cards (conversations / turns / workspaces / active time), provider legend.
+- The "Turns this day" list below is chronological; click a band or a row to open that conversation.
+- Empty days show an empty state and never auto-jump to another date.
+- **Limits**: local data only knows the provider (the channel configured in DSH), not the key name you gave it at the provider; only real user prompts are used (injected system messages are filtered out).
+
 ## Data (read-only)
 
 | Source | Used for |
 |---|---|
 | `$DSH_HOME/storages/workspace.json` | workspaces, session membership, archived session ids |
 | `$DSH_HOME/storages/session_projcache/sessions/*.json` | title, createdAt, turns, llmMs/toolMs, tokens, last prompt time |
-| `$DSH_HOME/sessions/**/*.zstd` | session logs; frame-by-frame zstd decompression to extract per-day activity |
+| `$DSH_HOME/sessions/**/*.zstd` | session logs; frame-by-frame zstd decompression to extract per-day activity, per-turn windows, the first 80 characters of the prompt, and the provider/model |
 
 - The plugin never writes session or workspace state. Archive actions go through DSH's own `uiWorkspace` service.
-- Daily index cache: `$DSH_HOME/cache/workspace-insight/session-days.v3.json`, updated incrementally by file size + mtime. First scan takes roughly 5–10 s; later loads are ~100–300 ms. The scan yields to the event loop every 40 files.
+- Daily index cache: `$DSH_HOME/cache/workspace-insight/session-days.v5.json`, updated incrementally by file size + mtime. The first full scan takes ~10–20 s on 747 sessions / 405 MB; later loads are ~100–300 ms. The scan yields to the event loop every 40 files.
 - Overview recomputes at most once a minute, the activity index once every 5 minutes (`?refresh=1` forces a refresh).
 
 ## Limits

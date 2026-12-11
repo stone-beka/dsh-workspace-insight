@@ -107,7 +107,7 @@
 
 - 分钟 = 当地时区的「当天第几分钟」，整数 `0..1440`。
 - 提问：`turn/start` 之后第一条 `data.source.kind === "user"` 的 `user/message`，取 `content[].text` 拼接、压缩空白、截 80 字；取不到填空串。
-- provider/model：该轮时间窗内第一条 `request/header` 的 `header.config`；记录轮内不同 `provider|model` 的数量（>1 时悬停列出全部）。
+- provider/model：该轮时间窗内第一条 `request/header` 的 `header.config`；记录轮内不同 `provider|model` 的数量（>1 时悬停列出全部）。`request/header` 只在请求配置变化时落盘，所以没有它的轮次**继承该会话上一次的 provider/model**（实测 2540 轮里 2538 轮能拿到）。
 - 兜底：没有 `turn/end` → 用该轮最后事件时间；没有事件 → 丢弃该轮。
 - 上限：每会话每天 300 轮，超出丢弃（保护缓存体积）。
 - 子代理会话照常扫描（父轮覆盖），但客户端不单独画。
@@ -134,7 +134,7 @@
 
 ## 9. 性能
 
-- 首扫从「正则找时间」变成「按行解析 turn/start、turn/end、user/message、request/header」，770 个日志 / 405 MB 预计 60–90 秒；沿用「每 40 个文件让出事件循环」。
+- 首扫从「正则找时间」变成「按行解析 turn/start、turn/end、user/message、request/header」；实测本机 747 个日志 / 405 MB 全量重扫 **约 13 秒**（原估 60–90 秒，偏保守）。沿用「每 40 个文件让出事件循环」。
 - 首扫期间界面文案改为「首次扫描会话日志，约 1 分钟…」。
 - 之后按 `size+mtime` 增量，通常几百毫秒；`?refresh=1` 强制重扫。
 - 缓存体积估算：约 1.5 万轮 × ~120 字节 ≈ 2 MB，可接受。

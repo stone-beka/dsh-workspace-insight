@@ -7,7 +7,7 @@
 | 文件 | 跑在哪 | 干什么 |
 |---|---|---|
 | `index.js` | DSH Host（Node） | 只读扫 `$DSH_HOME`，给出三条 HTTP 路由；不写任何插件数据（除了偏好文件） |
-| `client.js` | 浏览器 | 单文件 ESM，用 DSH 运行时给的 `h()` 渲染总览 / 月视图 / 时间轴，注册进设置页、主面板、右侧栏 |
+| `client.js` | 浏览器 | 单文件 ESM，用 DSH 运行时给的 `h()` 渲染总览 / 月视图 / 时间轴 / 日回顾，注册进设置页、主面板、右侧栏 |
 | `locale/*.json` | 两边 | 插件在市场里的名称 / 描述；界面文案在 `client.js` 顶部自带的 `ZH`/`EN` 字典里 |
 
 `client.js` 用 `window.__ModuleLoader__.load({ id, factory })` 注册，`factory` 里 `require('react')`；
@@ -22,20 +22,21 @@ Host 只读三处，全部在 `$DSH_HOME`（默认 `~/.dsh`）下：
 |---|---|
 | `storages/workspace.json` | 工作区注册表、会话归属、已归档 id |
 | `storages/session_projcache/sessions/*.json` | 每个会话折叠后的投影：标题、轮次、耗时、token、`subagentCatalog` |
-| `sessions/<编码后的 cwd>/<会话 id>/session.v4.jsonl.zstd` | 会话日志（多帧 zstd），只为拿「哪天有活动」和日志头里的 `origin` / `parentSession` |
+| `sessions/<编码后的 cwd>/<会话 id>/session.v4.jsonl.zstd` | 会话日志（多帧 zstd），只为拿「哪天有活动」、日志头里的 `origin` / `parentSession`、`turns`（每轮起止分钟 / provider / model / 提问前 80 字） |
 
 三条路由（都要过 `connection.admit()` 或同源 `x-workspace-insight: 1` 头）：
 
 | 路由 | 内容 |
 |---|---|
 | `GET /workspace-insight/data` | 总览：工作区 → 会话列表、统计、趋势 |
-| `GET /workspace-insight/activity` | 日活跃索引：`records`（天 / 工作区 / 会话）、会话元信息、范围 |
-| `GET/POST /workspace-insight/prefs` | 唯一的写：`{"defaultTab": "overview"|"month"|"timeline"}` → `$DSH_HOME/workspace-insight/prefs.json` |
+| `GET /workspace-insight/activity` | 日活跃索引：`records`（天 / 工作区 / 会话）、会话元信息（含 `turns`）、范围 |
+| `GET/POST /workspace-insight/prefs` | 唯一的写：`{"defaultTab": "overview"|"month"|"timeline"|"day"}` → `$DSH_HOME/workspace-insight/prefs.json` |
 
-日活跃索引按文件 `size+mtime` 增量缓存到 `$DSH_HOME/cache/workspace-insight/session-days.v4.json`，
-换字段就要把版本号 +1（否则老缓存会被当成新格式读）。
+日活跃索引按文件 `size+mtime` 增量缓存到 `$DSH_HOME/cache/workspace-insight/session-days.v5.json`。`files[路径]` 每项带
+`days` 和 `turns`，`turns[day] = [[起分钟, 止分钟, provider, model, 提问前80字, 轮内模型数], …]`，分钟是当地 0..1440。
+换字段就要把版本号 +1（否则老缓存会被当成新格式读）。0.3.0 从 v4 升到 v5 时，旧缓存会被忽略并全量重扫一次（本机 747 会话约 13 秒）。
 
-## 两个必须记住的坑
+## 三个必须记住的坑
 
 **会话 id 有两种形态，不能互相转换。** 投影缓存的文件名就是会话 id：
 顶层会话是 `session-<uuid>`，**子代理会话是裸 `<uuid>`**。不要给裸 id 补前缀——那会造出一个
@@ -48,6 +49,8 @@ Session Controller 不认识的 id，`openSession` 抛错，用户看起来像�
 **计数口径是「用户开的对话」。** 一切数字都先顺着 `parentId` 找到顶层会话再去重：
 `rootSessions` / `subagents` / 月视图段宽和日期角标 / 时间轴每格 / 今日热力 / 环比。
 列表仍然**列出**子代理（缩进 + `↳`），只是不单独计数。
+
+**提问与 API 有两个坑。** `user/message` 里只有 `data.source.kind === "user"` 是你打的字，其余（`agent-instructions` / `runtime-context` / `skill-catalog` 等）是系统注入——一条提问会带出 5–6 条，不过滤就会把系统提示当成用户提问。provider / model 也不是每轮都有：`request/header` 只在请求配置变化时落盘，所以没有它的轮次**继承本会话上一次的 provider/model**（见 `closeTurn` 里的 `lastProvider`），别改成空，否则大部分段会变成「渠道未知」。
 
 ## 颜色怎么定的
 

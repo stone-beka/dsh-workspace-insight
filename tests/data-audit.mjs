@@ -70,3 +70,27 @@ console.log('activity sessions    :', act.sessions.length, '| children:', actKid
 const docIds = new Set(act.sessions.map((s) => s.id))
 const missingInDoc = actKids.filter((s) => !docIds.has(s.id))
 console.log('activity ids sample  :', act.sessions.slice(0, 2).map((s) => s.id))
+
+// 6) day turns: minute ranges, prompt/provider coverage
+let turnCount = 0
+let badRange = 0
+let withPrompt = 0
+let withProvider = 0
+const turnDays = new Set()
+for (const s of act.sessions) {
+  for (const [day, list] of Object.entries(s.turns || {})) {
+    turnDays.add(day)
+    for (const turn of list) {
+      turnCount += 1
+      if (!Array.isArray(turn) || turn.length < 6) {
+        badRange += 1
+        continue
+      }
+      if (!Number.isInteger(turn[0]) || !Number.isInteger(turn[1]) || turn[0] < 0 || turn[1] < turn[0] || turn[1] > 1440) badRange += 1
+      if (turn[4]) withPrompt += 1
+      if (turn[2]) withProvider += 1
+    }
+  }
+}
+console.log('turns                :', turnCount, '| days:', turnDays.size, '| bad ranges:', badRange)
+console.log('  with prompt        :', withPrompt, '| with provider:', withProvider)
