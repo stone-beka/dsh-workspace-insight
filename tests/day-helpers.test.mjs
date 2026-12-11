@@ -6,7 +6,7 @@ const path = new URL('../client.js', import.meta.url)
 let src = fs.readFileSync(path, 'utf8')
 src = src.replace(
   /(\s*)return \{\r?\n(\s*)inject: \['slots'/,
-  (m, lead, inner) => `${lead}globalThis.__parts = { providerColor, minuteLabel, labelChars, assignLanes, dayColumns }\n${lead}return {\n${inner}inject: ['slots'`,
+  (m, lead, inner) => `${lead}globalThis.__parts = { providerColor, minuteLabel, assignLanes, dayColumns }\n${lead}return {\n${inner}inject: ['slots'`,
 )
 if (!src.includes('globalThis.__parts')) throw new Error('injection point not found')
 
@@ -54,7 +54,6 @@ const activity = {
 }
 
 check('minuteLabel pads', H.minuteLabel(552) === '09:12', H.minuteLabel(552))
-check('labelChars grows', H.labelChars(100) === 8 && H.labelChars(10) === 0, H.labelChars(100) + '/' + H.labelChars(10))
 check('providerColor stable', H.providerColor('opencode-go') === H.providerColor('opencode-go'))
 check('providerColor differs', H.providerColor('opencode-go') !== H.providerColor('opencode'))
 check('unknown provider is grey', H.providerColor('') === '#9ca3af')

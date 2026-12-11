@@ -451,10 +451,6 @@ window.__ModuleLoader__.load({
       return pad2(Math.floor(min / 60)) + ':' + pad2(min % 60)
     }
 
-    function labelChars(heightPx) {
-      return Math.max(0, Math.floor((heightPx - 6) / 11))
-    }
-
     /** 同一工作区的并行轮次分道：最多 3 道，第 4 条起并入最右道。 */
     function assignLanes(turns) {
       const sorted = [...turns].sort((x, y) => x.a - y.a || x.b - y.b)
@@ -3080,7 +3076,7 @@ window.__ModuleLoader__.load({
 
     /**
      * 日回顾：左侧纵向 0–24 点，第一行工作区表头，列内每一轮画一段。
-     * 段高 = 真实时长；段上竖排提问前几个字（高度不够就不写）。
+     * 段高 = 真实时长；段上横排粗体写提问开头（高度不够就不写）。
      * Ctrl/⌘ + 滚轮纵向放大画布（无上限），图表区内部滚动。
      */
     function DayView({ activity, t, act, busy, compact, initialDay }) {
@@ -3238,8 +3234,8 @@ window.__ModuleLoader__.load({
               const segH = Math.max(2, ((turn.b - turn.a) / 1440) * height)
               const lanes = col.laneCount || 1
               const width = (100 - 8) / lanes
-              const chars = labelChars(segH)
-              const label = chars > 0 ? turn.prompt.slice(0, chars) + (chars < turn.prompt.length ? '…' : '') : ''
+              // 横排文字：段高够一行才画，长度交给 CSS 省略号按列宽截断。
+              const showLabel = segH >= 16 && Boolean(turn.prompt)
               return h(
                 'div',
                 {
@@ -3262,11 +3258,23 @@ window.__ModuleLoader__.load({
                     cursor: 'pointer',
                   },
                 },
-                label
+                showLabel
                   ? h(
                       'div',
-                      { style: { writingMode: 'vertical-rl', fontSize: 10, lineHeight: 1, color: '#fff', padding: '2px 0' } },
-                      label,
+                      {
+                        style: {
+                          fontSize: 11,
+                          fontWeight: 700,
+                          lineHeight: '15px',
+                          color: '#fff',
+                          padding: '1px 4px 0',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          textShadow: '0 1px 2px rgba(0, 0, 0, 0.22)',
+                        },
+                      },
+                      turn.prompt,
                     )
                   : null,
               )

@@ -112,6 +112,21 @@ let text = collect(tree).join(' | ')
 check('both workspaces get a column', text.includes('工作区洞察') && text.includes('qqbot'), text.slice(0, 200))
 check('turn prompts are listed', text.includes('把月视图的计数改成顶层对话'), text.slice(0, 300))
 check('segments rendered', countSegs(tree) === 3, String(countSegs(tree)))
+
+const labelStyles = []
+const walkLabels = (node) => {
+  if (!node || typeof node !== 'object') return
+  if (Array.isArray(node)) return node.forEach(walkLabels)
+  const style = node.props && node.props.style
+  if (style && style.whiteSpace === 'nowrap' && style.textOverflow === 'ellipsis' && style.fontWeight >= 700) labelStyles.push(style)
+  if (node.children) node.children.forEach(walkLabels)
+}
+walkLabels(tree)
+check(
+  'labels are horizontal and bold',
+  labelStyles.length > 0 && labelStyles.every((style) => !style.writingMode && style.fontWeight >= 700),
+  JSON.stringify(labelStyles.slice(0, 1)),
+)
 const hasDateInput = (node) => {
   if (!node || typeof node !== 'object') return false
   if (Array.isArray(node)) return node.some(hasDateInput)

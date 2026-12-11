@@ -50,7 +50,7 @@ Answers one question: **"which workspaces and which APIs did I use yesterday, an
 
 - The vertical axis is a local 0–24 h day (time axis on the left); the first row is one column per workspace, each tinted with that workspace's identity colour (same language as the month view's column tint). No colour block in the header.
 - **One band per turn**: from the prompt to the end of that turn (`turn/start` → `turn/end`), height proportional to real duration. Gaps stay empty, so lunch is not drawn as work.
-- **Colour = provider**; the vertical label is the first few characters of the prompt (short turns show none — hover for the full text). A mid-turn model switch splits the band by time.
+- **Colour = provider**; each band shows the start of that turn's prompt in bold horizontal text (ellipsized to the column width; short turns show none — hover for the full text). A mid-turn model switch splits the band by time.
 - Parallel turns in one workspace get up to three lanes, further ones are merged.
 - Header: previous / today / next day / date picker, summary cards (conversations / turns / workspaces / active time), provider legend.
 - The "Turns this day" list below is chronological; click a band or a row to open that conversation.
