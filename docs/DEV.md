@@ -71,11 +71,20 @@ Session Controller 不认识的 id，`openSession` 抛错，用户看起来像�
 ## 测试
 
 ```sh
-node tests/run.mjs            # 5 条：谱系纯函数 / 总览 / 月视图+时间轴 / Host 偏好路由 / 默认视图
+node tests/run.mjs            # 9 条：谱系 / 总览 / 月视图+时间轴 / Host 偏好 / 默认视图 / 轮次 / 日回顾
 node tests/data-audit.mjs     # 手动，只读扫真实 ~/.dsh（约 1–2 分钟）
 ```
 
 细节见 [tests/README.md](../tests/README.md)。测试直接读当前工作区里的 `client.js` / `index.js`，不发 npm 包。
+
+### 日回顾的缩放（2026-12-11）
+
+- `Ctrl/⌘ + 滚轮` 纵向放大画布：最小 1×、**无上限**，每格 ×1.2，锚在指针所在时刻；普通滚轮只滚动。
+- 画布高 `Math.round((compact ? 520 : 960) × zoom)`，可视区固定 960（窄版 520）+ `overflowY:auto`，工作区表头在滚动容器里 `position:sticky` 吸顶（和画布同宽，不会跟列错位）。
+- 刻度：`dayTickStep()` 从 `5/10/15/30/60/120/180/360/720` 分钟里挑第一个「间距 ≥ 44px」的档，`dayTicks()` 出刻度；1× 两小时一格。
+- 段的比例语义没变（`段高 = 真实时长 / 1440 × 画布高`，最小 2px）——放大只是让像素变大，竖排小字才有位置。
+- 纯函数 `dayTickStep` / `dayTicks` 在 `tests/dayview.test.mjs` 里有断言；`DayView` 的 zoom 在第 4 个 state，测试用「种 hookState」的方式模拟 4×。
+- 想肉眼验收：`node promo/qa/dayzoom-preview.mjs` 生成静态预览（真实 DayView 渲染成 HTML，1×/4×/8×/16× 四段），再用本机 Chrome/Edge `--headless=new --screenshot` 截 `promo/qa/dayzoom-preview.png`。
 
 ## 发布
 

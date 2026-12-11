@@ -3051,16 +3051,84 @@ window.__ModuleLoader__.load({
     const DAY_H = 960
 
     /**
+     * 日回顾的缩放（2026-12-11 用户定）：轴仍是 0–24 点，只把画布纵向放大。
+     * 只走 Ctrl/⌘ + 滚轮，最小 1×、**不设上限**，不加任何缩放控件/重置/跳转按钮。
+     */
+    const DAY_ZOOM_MIN = 1
+    const DAY_WHEEL_FACTOR = 1.2
+    /** 刻度步长候选（分钟）：缩放后同一屏能容下更细的刻度。 */
+    const DAY_TICK_STEPS = [5, 10, 15, 30, 60, 120, 180, 360, 720]
+    /** 相邻刻度标签之间的最小像素间距（再密就挤在一起了）。 */
+    const DAY_TICK_GAP = 44
+
+    /** 按画布高度挑刻度步长（分钟）：第一个「间距 ≥ DAY_TICK_GAP」的档。 */
+    function dayTickStep(contentHeight) {
+      const pxPerMin = contentHeight / 1440
+      for (const step of DAY_TICK_STEPS) {
+        if (step * pxPerMin >= DAY_TICK_GAP) return step
+      }
+      return DAY_TICK_STEPS[DAY_TICK_STEPS.length - 1]
+    }
+
+    /** 画布上要画的刻度（分钟，含 0 与 1440）。 */
+    function dayTicks(contentHeight) {
+      const step = dayTickStep(contentHeight)
+      const ticks = []
+      for (let minute = 0; minute <= 1440; minute += step) ticks.push(minute)
+      return ticks
+    }
+
+    /**
      * 日回顾：左侧纵向 0–24 点，第一行工作区表头，列内每一轮画一段。
      * 段高 = 真实时长；段上竖排提问前几个字（高度不够就不写）。
+     * Ctrl/⌘ + 滚轮纵向放大画布（无上限），图表区内部滚动。
      */
     function DayView({ activity, t, act, busy, compact, initialDay }) {
       const [day, setDay] = useState(initialDay || dayKeyOf(new Date()))
       const [showAll, setShowAll] = useState(false)
       const [peek, setPeek] = useState(null)
+      const [zoom, setZoom] = useState(1)
       const model = useMemo(() => dayColumns(activity, day, { showAll }, t), [activity, day, showAll, t])
-      const height = compact ? 520 : DAY_H
+      // 可视区高度固定（和以前一样），画布高度随缩放变高，多出来的部分在图表区里滚。
+      const baseHeight = compact ? 520 : DAY_H
+      const height = Math.round(baseHeight * zoom)
+      const bodyRef = useRef(null)
+      const zoomAnchorRef = useRef(null)
+      const prevZoomRef = useRef(1)
       const pct = (min) => (min / 1440) * 100
+
+      // Ctrl / ⌘ + 滚轮 = 纵向放大画布（锚在鼠标指的那个时刻）；普通滚轮留给滚动。
+      useEffect(() => {
+        const el = bodyRef.current
+        if (!el) return undefined
+        const onWheel = (event) => {
+          if (!(event.ctrlKey || event.metaKey)) return
+          event.preventDefault()
+          const rect = el.getBoundingClientRect()
+          const my = event.clientY - rect.top
+          zoomAnchorRef.current = { my, contentY: el.scrollTop + my }
+          setZoom((current) => Math.max(DAY_ZOOM_MIN, current * (event.deltaY < 0 ? DAY_WHEEL_FACTOR : 1 / DAY_WHEEL_FACTOR)))
+        }
+        el.addEventListener('wheel', onWheel, { passive: false })
+        return () => el.removeEventListener('wheel', onWheel)
+      }, [])
+
+      // 缩放后按锚点修正 scrollTop，视觉上「以鼠标指的那一分钟为中心放大/缩小」
+      useEffect(() => {
+        const el = bodyRef.current
+        const anchor = zoomAnchorRef.current
+        const previous = prevZoomRef.current
+        if (el && anchor && previous !== zoom) {
+          el.scrollTop = Math.max(0, (anchor.contentY * zoom) / previous - anchor.my)
+        }
+        prevZoomRef.current = zoom
+      }, [zoom])
+
+      // 换日期回到顶部：换了天还停在上一天的滚动位置会让人以为没数据
+      useEffect(() => {
+        if (bodyRef.current) bodyRef.current.scrollTop = 0
+      }, [day])
+
       const now = new Date()
       const nowMin = now.getHours() * 60 + now.getMinutes()
       const shiftDay = (delta) => {
@@ -3131,21 +3199,21 @@ window.__ModuleLoader__.load({
       const axis = h(
         'div',
         { style: { width: 54, flex: 'none', borderRight: '1px solid ' + COLOR.border, position: 'relative', background: COLOR.layer1 } },
-        [0, 3, 6, 9, 12, 15, 18, 21, 24].map((hh) =>
+        dayTicks(height).map((minute) =>
           h(
             'div',
             {
-              key: hh,
+              key: minute,
               style: {
                 position: 'absolute',
-                top: (hh / 24) * height,
+                top: (minute / 1440) * height,
                 right: 8,
-                transform: hh === 24 ? 'translateY(-100%)' : 'none',
+                transform: minute === 1440 ? 'translateY(-100%)' : 'none',
                 fontSize: 10,
                 color: COLOR.dim,
               },
             },
-            pad2(hh) + ':00',
+            minuteLabel(minute),
           ),
         ),
       )
@@ -3246,31 +3314,48 @@ window.__ModuleLoader__.load({
         ),
       )
 
-      const chart = h(
+      // 表头吸顶放在滚动容器里：和画布共用同一套列宽，滚起来不会因为滚动条宽度和列错位
+      const dayHead = h(
         'div',
-        { style: { marginTop: 12, border: '1px solid ' + COLOR.border, borderRadius: 10, overflow: 'hidden', background: COLOR.layer1 } },
-        h(
-          'div',
-          { style: { display: 'flex', borderBottom: '1px solid ' + COLOR.border } },
-          h('div', { style: { width: 54, flex: 'none' } }),
-          model.columns.map((col) =>
+        {
+          style: {
+            position: 'sticky',
+            top: 0,
+            zIndex: 2,
+            display: 'flex',
+            background: COLOR.layer1,
+            borderBottom: '1px solid ' + COLOR.border,
+          },
+        },
+        h('div', { style: { width: 54, flex: 'none' } }),
+        model.columns.map((col) =>
+          h(
+            'div',
+            { key: col.id, style: { flex: 1, minWidth: 72, padding: '7px 8px', borderRight: '1px solid ' + COLOR.border } },
             h(
               'div',
-              { key: col.id, style: { flex: 1, minWidth: 72, padding: '7px 8px', borderRight: '1px solid ' + COLOR.border } },
-              h(
-                'div',
-                { style: { fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } },
-                col.title,
-              ),
-              h(
-                'div',
-                { style: { fontSize: 10.5, color: COLOR.dim, marginTop: 2 } },
-                col.turns.length + ' ' + t('dayTurnsUnit') + ' / ' + new Set(col.turns.map((x) => x.convId)).size + ' ' + t('dayConvUnit'),
-              ),
+              { style: { fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } },
+              col.title,
+            ),
+            h(
+              'div',
+              { style: { fontSize: 10.5, color: COLOR.dim, marginTop: 2 } },
+              col.turns.length + ' ' + t('dayTurnsUnit') + ' / ' + new Set(col.turns.map((x) => x.convId)).size + ' ' + t('dayConvUnit'),
             ),
           ),
         ),
-        h('div', { style: { display: 'flex', height, overflowY: 'auto', position: 'relative' } }, axis, grid),
+      )
+
+      const chart = h(
+        'div',
+        { style: { marginTop: 12, border: '1px solid ' + COLOR.border, borderRadius: 10, overflow: 'hidden', background: COLOR.layer1 } },
+        // 可视区固定高、内部纵向滚动：缩放后画布变高，多出来的在容器里滚；表头吸顶
+        h(
+          'div',
+          { ref: bodyRef, style: { height: baseHeight, overflowY: 'auto', position: 'relative' } },
+          dayHead,
+          h('div', { style: { display: 'flex', width: '100%', height, minHeight: height } }, axis, grid),
+        ),
       )
 
       const empty = model.totals.turns === 0

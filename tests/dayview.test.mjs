@@ -6,7 +6,7 @@ const path = new URL('../client.js', import.meta.url)
 let src = fs.readFileSync(path, 'utf8')
 src = src.replace(
   /(\s*)return \{\r?\n(\s*)inject: \['slots'/,
-  (m, lead, inner) => `${lead}globalThis.__parts = { DayView }\n${lead}return {\n${inner}inject: ['slots'`,
+  (m, lead, inner) => `${lead}globalThis.__parts = { DayView, dayTickStep, dayTicks }\n${lead}return {\n${inner}inject: ['slots'`,
 )
 if (!src.includes('globalThis.__parts')) throw new Error('injection point not found')
 
@@ -41,7 +41,7 @@ const ctx = {
   effect: (fn) => fn(),
 }
 mod.apply(ctx)
-const { DayView } = sandbox.__parts
+const { DayView, dayTickStep, dayTicks } = sandbox.__parts
 
 let fail = 0
 const check = (name, ok, extra) => { if (!ok) fail++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok || extra === undefined ? '' : ' :: ' + extra}`) }
@@ -89,11 +89,22 @@ const render = (element) => {
   }
   return { type, props, children: children.map(render) }
 }
-const renderTree = (extra = {}) => {
-  hookState = []
+const renderTree = (extra = {}, seed = null) => {
+  hookState = seed ? [...seed] : []
   hookIndex = 0
   const props = { activity, t: (k) => k, act: () => {}, busy: null, compact: false, initialDay: day, ...extra }
   return render({ type: DayView, props, children: [] })
+}
+/** 在渲染树里按条件找节点（缩放/滚动容器都是普通 div，只能靠 style 认）。 */
+const findNode = (node, pred, out = []) => {
+  if (!node || typeof node !== 'object') return out
+  if (Array.isArray(node)) {
+    node.forEach((child) => findNode(child, pred, out))
+    return out
+  }
+  if (pred(node)) out.push(node)
+  ;(node.children || []).forEach((child) => findNode(child, pred, out))
+  return out
 }
 
 let tree = renderTree()
@@ -108,6 +119,57 @@ const hasDateInput = (node) => {
   return (node.children || []).some(hasDateInput)
 }
 check('date navigation is present', hasDateInput(tree) && text.includes('today'), text.slice(0, 120))
+
+// ── 缩放（2026-12-11）：轴仍 0–24，画布纵向放大，只靠 Ctrl/⌘ + 滚轮 ──
+check(
+  '刻度步长随缩放变细（1×=2h / 2×=1h / 4×=30m / 8×=10m）',
+  dayTickStep(960) === 120 && dayTickStep(960 * 2) === 60 && dayTickStep(960 * 4) === 30 && dayTickStep(960 * 8) === 10,
+  [960, 960 * 2, 960 * 4, 960 * 8].map(dayTickStep).join(','),
+)
+check('16× 起 5 分钟一格', dayTickStep(960 * 16) === 5, String(dayTickStep(960 * 16)))
+const ticks1x = dayTicks(960)
+check(
+  '1× 刻度从 00:00 到 24:00 共 13 个',
+  ticks1x.length === 13 && ticks1x[0] === 0 && ticks1x[ticks1x.length - 1] === 1440,
+  ticks1x.length + ' 个',
+)
+
+const isScroller = (node) => node.props && node.props.style && node.props.style.overflowY === 'auto'
+/** 滚动容器里「画布」那一层：靠 height 认（表头没有 height）。 */
+const canvasOf = (scroller, expected) =>
+  scroller.children.find((child) => child.props && child.props.style && child.props.style.height === expected) || null
+const plain = renderTree()
+const scrollers = findNode(plain, isScroller)
+check('图表区是可滚容器、可视高固定 960', scrollers.length === 1 && scrollers[0].props.style.height === 960, String(scrollers.length))
+check(
+  '1× 时画布高 = 可视高（和以前一样，不出滚动条）',
+  scrollers.length === 1 && !!canvasOf(scrollers[0], 960),
+  scrollers.length === 1 ? String(canvasOf(scrollers[0], 960) && canvasOf(scrollers[0], 960).props.style.height) : 'no scroller',
+)
+check(
+  '工作区表头吸顶（跟着滚但不出画布）',
+  findNode(plain, (node) => node.props && node.props.style && node.props.style.position === 'sticky').length === 1,
+)
+
+// 第 4 个 state 是 zoom：直接种进 hookState，等价于用户已经缩放到 4×
+const zoomed = renderTree({}, [day, false, null, 4])
+const zoomedScrollers = findNode(zoomed, isScroller)
+check(
+  '4× 时画布高 960×4、可视区仍是 960',
+  zoomedScrollers.length === 1 &&
+    zoomedScrollers[0].props.style.height === 960 &&
+    !!canvasOf(zoomedScrollers[0], 3840),
+  zoomedScrollers.length === 1 ? String(canvasOf(zoomedScrollers[0], 3840) && canvasOf(zoomedScrollers[0], 3840).props.style.height) : 'no scroller',
+)
+check('缩放后段数不变（比例语义没改）', countSegs(zoomed) === 3, String(countSegs(zoomed)))
+
+const daySrc = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+check(
+  '缩放只由 Ctrl/⌘ + 滚轮触发，普通滚轮不拦',
+  daySrc.includes("if (!(event.ctrlKey || event.metaKey)) return") &&
+    daySrc.includes("addEventListener('wheel', onWheel, { passive: false })"),
+)
+check('缩放无上限：只夹下限 1×', daySrc.includes('Math.max(DAY_ZOOM_MIN, current *'), daySrc.includes('DAY_ZOOM_MAX') ? '还有上限' : '')
 
 tree = renderTree({ initialDay: '2026-12-10' })
 text = collect(tree).join(' | ')
