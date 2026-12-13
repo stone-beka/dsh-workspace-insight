@@ -1,6 +1,6 @@
 {
   "name": "dsh-workspace-insight",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Workspace and session activity dashboard for the DSH Web UI: see which workspaces are alive, which sessions they ran, and which ones to archive.",
   "type": "module",
   "license": "MIT",
@@ -27,7 +27,8 @@
     "access": "public"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=20",
+    "dsh": "^0.2.0-rc.2 || ^0.3.0-rc.1"
   },
   "exports": {
     ".": "./index.js",
@@ -47,9 +48,9 @@
     "LICENSE"
   ],
   "peerDependencies": {
-    "@deepseek-ai/dsh-client-locale": "^0.2.0-rc.2",
-    "@deepseek-ai/dsh-client-ui-settings": "^0.2.0-rc.2",
-    "@deepseek-ai/dsh-host-webserver": "^0.2.0-rc.2"
+    "@deepseek-ai/dsh-client-locale": "^0.2.0-rc.2 || ^0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-settings": "^0.2.0-rc.2 || ^0.3.0-rc.1",
+    "@deepseek-ai/dsh-host-webserver": "^0.2.0-rc.2 || ^0.3.0-rc.1"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-client-locale": {

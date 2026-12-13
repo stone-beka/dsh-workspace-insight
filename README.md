@@ -39,7 +39,7 @@ dsh plugin --profile web remove dsh-workspace-insight
 
 ## 兼容性与前提
 
-- 需要 DSH 的 Web UI（`dsh web` 的 `web` profile 和桌面版的 `desktop` profile 都行）；在 DSH `0.2.2-rc.1` 上验证。Host 端解压会话日志需要 Node ≥ 20。
+- 需要 DSH 的 Web UI（`dsh web` 的 `web` profile 和桌面版的 `desktop` profile 都行）；在 DSH `0.2.2-rc.1` 与 `0.3.0-rc.1` 上验证。Host 端解压会话日志需要 Node ≥ 20。
 - 插件直接读取 Host 的会话存储（workpsace 注册表、投影缓存、会话日志）。DSH 大版本若改动存储格式，插件会显示**警告条**而不是给出错误数字。
 
 ## 安装报错排查
