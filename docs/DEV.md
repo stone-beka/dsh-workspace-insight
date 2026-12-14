@@ -88,15 +88,25 @@ node tests/data-audit.mjs     # 手动，只读扫真实 ~/.dsh（约 1–2 分�
 
 ## 发布
 
-版本号在 `package.json` + `CHANGELOG.md` + 一条 git tag。
+版本号在 `package.json` + `CHANGELOG.md` + 一条 git tag（`vX.Y.Z`，轻量 tag）。
 
-账号开了 2FA（security key，没有 6 位验证码），所以：
+**首选：Trusted Publishing（已配置，2026-12-14）** —— npmjs.com → `dsh-workspace-insight` → Settings → Trusted publishing：GitHub Actions / owner `stone-beka` / repo `dsh-workspace-insight` / workflow `publish.yml` / environment 空（npm trust id `0f3fcc49-8b39-4381-b91a-6616d687fa4c`，权限 publish + stage publish）。所以正常发版只要推 tag：
 
-1. **真实控制台**里跑 `npm publish --access public`，不要重定向输出、不要隐藏窗口——拿不到 TTY 会直接 `EOTP`。
-2. 看到 `Press ENTER to open in the browser…` 回车，浏览器里用安全密钥（Windows Hello）确认。
-3. 成功后 npm 返回 202，registry 里 1–2 分钟才出现，别急着查。
-4. 用脚本轮询 `/-/v1/done?authId=` **行不通**（授权会话绑在活着的 CLI 进程上）。
-5. 长期方案是 Trusted Publishing（GitHub OIDC + `--provenance`），工作流已带 NPM_TOKEN 守卫。
+```sh
+git tag vX.Y.Z && git push origin main && git push origin vX.Y.Z
+```
+
+`publish.yml` 用 `id-token: write` + Node 24 / npm 11 自动换 OIDC 短时凭据并 `--provenance`，不需要 `NPM_TOKEN` secret（env 里的空 token 已移除）。推完在 Actions 里看 `publish` 是否绿。配 TP 之前推 tag 会 `ENEEDAUTH`——0.3.1 第一次推 tag 就是这么失败的，后来手动发 + 补配 TP。
+
+**兜底：真实控制台手动发**（0.3.1 在 2026-12-14 就是这么发出去的）——账号 2FA 是 security key：
+
+1. 终端里 `npm login --auth-type=web`，打开打印的 URL 用安全密钥登录；`npm whoami` 应返回 `stone-beka`（`.npmrc` 里旧 token 可能已失效，`E401` 别再依赖它）。
+2. `npm publish --access public` —— 必须真 TTY（用户可见的终端），别重定向输出、别隐藏窗口；拿不到 TTY 会 `EOTP`。
+3. 出现 `Authenticate your account at: …` / `Press ENTER to open in the browser…` 时回车，在浏览器用 Windows Hello 批准发布。批准后 CLI 立刻回 `+ dsh-workspace-insight@X.Y.Z`，但 registry 可能还要 30–60 秒才出现。
+4. 用 `npm view dsh-workspace-insight versions dist-tags` 或直接查 `https://registry.npmjs.org/dsh-workspace-insight` 确认；脚本轮询 `/-/v1/done?authId=` 走不通。
+5. GitHub Release：`gh release create vX.Y.Z --title "…" --notes-file docs/release-notes-X.Y.Z.md out\packages\dsh-workspace-insight-X.Y.Z.tgz`（tarball 用 `pnpm pack --pack-destination out\packages` 生成，`*.tgz` 已被 gitignore）。
+
+手动发之后可以顺手 `npm trust github dsh-workspace-insight --file publish.yml --repo stone-beka/dsh-workspace-insight --allow-publish -y` 把 TP 配上（需要已登录 + 可能再按一次安全密钥）。
 
 ## 别做
 

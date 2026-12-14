@@ -37,11 +37,9 @@ jobs:
             fi
           fi
 
-      # Requires a trusted publisher configured on npmjs.com for this package
-      # (owner stone-beka, repo dsh-workspace-insight, workflow publish.yml).
-      # With it configured, npm exchanges the OIDC token automatically and
-      # NPM_TOKEN can stay unset.
+      # Trusted Publisher configured on npmjs.com (2026-12-14):
+      # owner stone-beka, repo dsh-workspace-insight, workflow publish.yml,
+      # environment empty, permission "publish". No NPM_TOKEN is needed —
+      # npm exchanges the OIDC token automatically.
       - name: Publish
         run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
