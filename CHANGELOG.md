@@ -4,6 +4,7 @@
 
 ### 兼容性
 
+- **2026-12-14 在 DSH 0.3.0-rc.2 上复核**：Host/Client 均 active，9 组回归测试全过；rc.2 只有 CUA 组合包迁移一项破坏性变化，与本插件无关，无需再改代码或 engines。
 - **适配 DSH 0.3.0-rc.1**：DSH 升级后本插件被 `incompatible-version` 拒绝——旧清单只声明了 `^0.2.0-rc.2` 的 peer 依赖，且缺 `engines.dsh`。现在补上 `engines.dsh: "^0.2.0-rc.2 || ^0.3.0-rc.1"`，peer 依赖同步放宽到两段（两段都实测过）。
 - 复核结论：会话日志仍是 `session.v4.jsonl.zstd`，投影缓存、`workspace.json`、`webServer.register`、`ctx.slots` / `ctx.locale` / `ctx.uiWorkspace` 在 0.3.0-rc.1 上行为不变；数据层在真实数据上跑通（752 会话 / 2555 轮 / 0 非法区间）。
 - 发布检查从「缺少 `engines.dsh`」FAIL 变为无 FAIL（多段 `||` 范围会出 WARN，属预期）。

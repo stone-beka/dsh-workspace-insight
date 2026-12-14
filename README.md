@@ -22,8 +22,9 @@ dsh-workspace-insight
 dsh plugin --profile web add dsh-workspace-insight
 ```
 
-> 桌面版的 `desktop` profile 由桌面应用独占管理，在终端里跑 `dsh plugin --profile desktop ...` 会被拒绝
-> （`error: profile "desktop" is managed exclusively by the Electron application`），所以桌面版请走上面的界面。
+> 0.2.x 里在终端跑 `dsh plugin --profile desktop ...` 会报 `profile "desktop" is managed exclusively by the Electron application`；
+> **0.3.0-rc.2 已支持** `dsh plugin --profile desktop <args>`，但要求 Desktop 已初始化 profile 并先完全退出应用（profile 有文件锁）。
+> 仍不能用 CLI **启动** desktop profile。不放心或正在用桌面端时，继续走上面的界面即可。
 >
 > 两种方式都一定要用**包名**，不要贴 `https://www.npmjs.com/package/...` 这种网页链接
 > —— pnpm 会把它当成 tarball 地址去下载，而 npmjs.com 的网页对非浏览器请求返回 **403**，
@@ -39,7 +40,7 @@ dsh plugin --profile web remove dsh-workspace-insight
 
 ## 兼容性与前提
 
-- 需要 DSH 的 Web UI（`dsh web` 的 `web` profile 和桌面版的 `desktop` profile 都行）；在 DSH `0.2.2-rc.1` 与 `0.3.0-rc.1` 上验证。Host 端解压会话日志需要 Node ≥ 20。
+- 需要 DSH 的 Web UI（`dsh web` 的 `web` profile 和桌面版的 `desktop` profile 都行）；在 DSH `0.2.2-rc.1`、`0.3.0-rc.1` 上验证，并在 `0.3.0-rc.2` 上复核（Host/Client active，9 组测试通过）。Host 端解压会话日志需要 Node ≥ 20。
 - 插件直接读取 Host 的会话存储（workpsace 注册表、投影缓存、会话日志）。DSH 大版本若改动存储格式，插件会显示**警告条**而不是给出错误数字。
 
 ## 安装报错排查
@@ -48,7 +49,7 @@ dsh plugin --profile web remove dsh-workspace-insight
 |---|---|---|
 | `ERR_PNPM_FETCH_403 ... Forbidden` 或 `E403 403 Forbidden - GET https://www.npmjs.com/package/dsh-workspace-insight` | 安装时填的是 **npm 网页地址**，pnpm 把它当成 tarball 去下载，npmjs.com 的网页对非浏览器请求返回 403 | 改用包名 `dsh-workspace-insight`；如果 profile 的 `package.json` 里已经写进了这条 URL，先把它删掉（或改成版本号）再装 |
 | 同一报错里跟着 `No authorization header was set for the request` | 公共包不需要 token，这句是 pnpm 的附带提示，不是失败原因 | 忽略；只有 `401` 才需要配 token |
-| `profile "desktop" is managed exclusively by the Electron application` | 桌面版的 profile 只能由桌面应用管理，终端里不能装 | 改用桌面版的「设置 → 插件 → 添加插件」 |
+| `profile "desktop" is managed exclusively by the Electron application` | 旧版 CLI 拒绝管理 desktop profile；0.3.0-rc.2 已支持 `dsh plugin --profile desktop` | 升级到 0.3.0-rc.2、完全退出 Desktop 后可用 CLI；也可以继续用桌面版「设置 → 插件 → 添加插件」 |
 | 装完左侧栏没有图标 | 没硬刷新，或插件行没启用 | `Ctrl/Cmd + Shift + R`；设置 → 插件 → 确认这一行是启用状态 |
 
 ## 隐私
